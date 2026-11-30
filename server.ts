@@ -52,8 +52,8 @@ async function startServer() {
 
       const subject =
         type === 'like'
-          ? `[Ăn Kẹo Hong] ${actorName} đã thả tim cho ${characterName}`
-          : `[Ăn Kẹo Hong] ${actorName} đã bình luận về ${characterName}`;
+          ? `[Ăn Kẹo Hong] Người dùng '${actorName}' đã thả tim cho nhân vật ${characterName}`
+          : `[Ăn Kẹo Hong] Người dùng '${actorName}' đã gửi lời nhắn cho nhân vật ${characterName}`;
 
       await transporter.sendMail({
         from: `"Ăn Kẹo Hong" <${smtpUser}>`,

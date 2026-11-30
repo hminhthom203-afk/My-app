@@ -41,7 +41,13 @@ import {
   UserProfile,
 } from './types';
 import { ADMIN_EMAIL, SEED_CHARACTERS } from './data/initialData';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  isFirestoreQuotaError,
+  OperationType,
+} from './firebase';
 import { soundEngine } from './utils/soundEngine';
 import { normalizeMediaUrl } from './utils/mediaHelpers';
 import { getPastelTagClass, SLOGAN_BOX_CLASS } from './utils/pastelTags';
@@ -96,6 +102,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeHashtag, setActiveHashtag] = useState<string>('all');
@@ -148,12 +155,33 @@ export default function App() {
     path: string,
     friendlyMessage: string
   ) => {
+    if (isFirestoreQuotaError(err)) {
+      setQuotaExceeded(true);
+      setActionError(
+        'Firestore đã hết hạn mức lượt đọc miễn phí hôm nay. Hạn mức sẽ tự động đặt lại vào ngày mai.'
+      );
+      console.warn(`Firestore quota exceeded (${operationType} ${path}):`, err);
+      return;
+    }
     setActionError(friendlyMessage);
     try {
       handleFirestoreError(err, operationType, path);
     } catch {
       // Structured FirestoreErrorInfo already logged to console by handleFirestoreError
     }
+  };
+
+  const handleListenerError = (
+    err: unknown,
+    operationType: OperationType,
+    path: string
+  ) => {
+    if (isFirestoreQuotaError(err)) {
+      setQuotaExceeded(true);
+      console.warn(`Firestore quota exceeded (${operationType} ${path}):`, err);
+      return;
+    }
+    handleFirestoreError(err, operationType, path);
   };
 
   const syncFirebaseUser = async (
@@ -306,7 +334,7 @@ export default function App() {
       },
       (err) => {
         setLoadingChars(false);
-        handleFirestoreError(err, OperationType.LIST, 'characters');
+        handleListenerError(err, OperationType.LIST, 'characters');
       }
     );
     return () => unsub();
@@ -341,7 +369,7 @@ export default function App() {
         setTracks(items);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'tracks');
+        handleListenerError(err, OperationType.LIST, 'tracks');
       }
     );
     return () => unsub();
@@ -382,7 +410,7 @@ export default function App() {
         setNotifications(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'notifications');
+        handleListenerError(err, OperationType.LIST, 'notifications');
       }
     );
     return () => unsub();
@@ -440,22 +468,31 @@ export default function App() {
     });
   }, [currentUser, tracks]);
 
-  // 6. Check liked characters for current user
+  const characterIdsKey = useMemo(
+    () =>
+      characters
+        .map((c) => c.id)
+        .sort()
+        .join(','),
+    [characters]
+  );
+
+  // 6. Check liked characters for current user (keyed on stable characterIdsKey, not views/likes updates)
   useEffect(() => {
-    if (!currentUser || characters.length === 0) {
-      if (!currentUser) setLikedIds(new Set());
+    const uid = currentUser?.uid;
+    const ids = characterIdsKey ? characterIdsKey.split(',') : [];
+    if (!uid || ids.length === 0) {
+      if (!uid) setLikedIds(new Set());
       return;
     }
     let cancelled = false;
     const loadLikes = async () => {
       const liked = new Set<string>();
       await Promise.all(
-        characters.map(async (c) => {
+        ids.map(async (id) => {
           try {
-            const snap = await getDoc(
-              doc(db, 'characters', c.id, 'likes', currentUser.uid)
-            );
-            if (snap.exists()) liked.add(c.id);
+            const snap = await getDoc(doc(db, 'characters', id, 'likes', uid));
+            if (snap.exists()) liked.add(id);
           } catch {
             // ignore
           }
@@ -467,7 +504,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentUser, characters]);
+  }, [currentUser?.uid, characterIdsKey]);
 
   // 7. Listen to comments on Detail view
   useEffect(() => {
@@ -495,37 +532,38 @@ export default function App() {
         setComments(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, path);
+        handleListenerError(err, OperationType.LIST, path);
       }
     );
     return () => unsub();
   }, [view, selectedCharId]);
 
-  // 8. Listen to comment counts for all characters in real-time
+  // 8. Listen to comment counts for all characters in real-time (only re-subscribe if character IDs change)
   useEffect(() => {
-    if (characters.length === 0) {
+    const ids = characterIdsKey ? characterIdsKey.split(',') : [];
+    if (ids.length === 0) {
       setCommentCounts({});
       return;
     }
-    const unsubs = characters.map((c) => {
-      const path = `characters/${c.id}/comments`;
+    const unsubs = ids.map((id) => {
+      const path = `characters/${id}/comments`;
       return onSnapshot(
         collection(db, path),
         (snap) => {
           setCommentCounts((prev) => ({
             ...prev,
-            [c.id]: snap.size,
+            [id]: snap.size,
           }));
         },
         () => {
-          // ignore offline error
+          // ignore quota/offline error on badge counter
         }
       );
     });
     return () => {
       unsubs.forEach((unsub) => unsub());
     };
-  }, [characters]);
+  }, [characterIdsKey]);
 
   // 9. Listen to Community Chats
   useEffect(() => {
@@ -549,7 +587,7 @@ export default function App() {
         setChatMessages(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'community_chats');
+        handleListenerError(err, OperationType.LIST, 'community_chats');
       }
     );
     return () => unsub();
@@ -667,11 +705,8 @@ export default function App() {
       currentTrackIdRef.current = chosen.id;
     }
 
-    // Preload the chosen track immediately (and background-preload the next few)
+    // Preload only the active track to conserve Firestore daily read quota
     soundEngine.preloadTrack(chosen);
-    tracks.slice(0, 4).forEach((t) => {
-      if (t.id !== chosen.id) soundEngine.preloadTrack(t);
-    });
 
     if (hasAutoStartedRef.current) return;
 
@@ -1060,7 +1095,7 @@ export default function App() {
         void notifyAdmin(
           'like',
           targetChar,
-          `${currentUser.name} đã thả tim cho nhân vật ${targetChar.name}.`
+          `Người dùng '${currentUser.name}' đã thả tim cho nhân vật ${targetChar.name}`
         );
       }
     } catch (err) {
@@ -1178,13 +1213,20 @@ export default function App() {
       soundEngine.playSuccess();
 
       // Always notify admin of new community chat messages (preserved even if deleted later)
+      const tagLower = input.tag.toLowerCase();
+      const chatCategoryName = tagLower.includes('ý tưởng')
+        ? 'Ý tưởng'
+        : tagLower.includes('lời nhắn')
+          ? 'Lời nhắn'
+          : 'Góp ý';
+
       const adminNotifId = `notif_admin_chat_${Date.now().toString(36)}_${Math.random()
         .toString(36)
         .slice(2, 6)}`;
       void setDoc(doc(db, 'notifications', adminNotifId), {
         type: 'comment',
         characterId: 'general',
-        characterName: 'Góp ý chung',
+        characterName: chatCategoryName,
         actorUid: currentUser.uid,
         actorName: currentUser.name.slice(0, 80),
         message: input.content.slice(0, 600),
@@ -1737,6 +1779,47 @@ export default function App() {
       </header>
 
       <main className="relative z-20 pt-6 sm:pt-7">
+        {quotaExceeded && (
+          <div className="mx-auto mb-4 w-full max-w-4xl px-4 sm:px-6">
+            <div className="flex items-start justify-between gap-3 rounded-2xl border border-[#6F1F3B]/35 bg-white/95 px-4 py-3 text-xs font-semibold text-[#6F1F3B] shadow-sm">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#6F1F3B]" />
+                <div className="space-y-1">
+                  <p>
+                    Cơ sở dữ liệu Firestore đã đạt giới hạn lượt đọc miễn phí trong ngày (Free daily read units). Hạn mức sẽ tự động đặt lại vào ngày mai.
+                  </p>
+                  <p className="text-[11px] font-medium text-[#8C1B4A]">
+                    <a
+                      href="https://console.firebase.google.com/project/buoyant-blend-plxdt/firestore/databases/ai-studio-036a11b7-6dff-4019-a6a3-bc3787d0e4f3/data?openUpgradeDialog=true"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline hover:text-[#3A071F]"
+                    >
+                      Mở trang quản lý Firestore
+                    </a>{' '}
+                    ·{' '}
+                    <a
+                      href="https://firebase.google.com/pricing#cloud-firestore"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline hover:text-[#3A071F]"
+                    >
+                      Xem chi tiết hạn mức Spark (Enterprise)
+                    </a>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuotaExceeded(false)}
+                aria-label="Đóng thông báo hạn mức"
+                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-[#E2A6BA]/30"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
         {actionError && (
           <div className="mx-auto mb-4 w-full max-w-4xl px-4 sm:px-6">
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#6F1F3B]/35 bg-white/95 px-4 py-3 text-xs font-semibold text-[#6F1F3B] shadow-sm">

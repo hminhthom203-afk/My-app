@@ -146,15 +146,34 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                       </span>
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1 text-xs">
-                          <span className="font-bold text-[#3A071F] truncate">{notif.actorName}</span>
-                          <span className="text-[11px] text-[#8C1B4A]/80">
-                            {isLike ? 'đã thả tim nhân vật' : 'đã gửi bình luận'}
-                          </span>
-                        </div>
-
-                        <p className="mt-0.5 text-xs font-semibold text-[#5E0B33] truncate">
-                          {isChat ? 'Mục: Góc Trò Chuyện' : `Nhân vật: ${notif.characterName}`}
+                        <p className="text-xs font-semibold text-[#3A071F] leading-snug">
+                          {isChat ? (
+                            <>
+                              Người dùng &lsquo;
+                              <span className="font-bold text-[#6F1F3B]">{notif.actorName}</span>
+                              &rsquo; đã gửi{' '}
+                              {notif.characterName.toLowerCase().includes('ý tưởng')
+                                ? 'ý tưởng'
+                                : notif.characterName.toLowerCase().includes('lời nhắn')
+                                  ? 'lời nhắn'
+                                  : 'góp ý'}{' '}
+                              cho bạn
+                            </>
+                          ) : isLike ? (
+                            <>
+                              Người dùng &lsquo;
+                              <span className="font-bold text-[#6F1F3B]">{notif.actorName}</span>
+                              &rsquo; đã thả tim cho nhân vật{' '}
+                              <span className="font-bold text-[#5E0B33]">{notif.characterName}</span>
+                            </>
+                          ) : (
+                            <>
+                              Người dùng &lsquo;
+                              <span className="font-bold text-[#6F1F3B]">{notif.actorName}</span>
+                              &rsquo; đã gửi lời nhắn cho nhân vật{' '}
+                              <span className="font-bold text-[#5E0B33]">{notif.characterName}</span>
+                            </>
+                          )}
                         </p>
 
                         {!isLike && notif.message && (

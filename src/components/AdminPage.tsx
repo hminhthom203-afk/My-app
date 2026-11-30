@@ -1038,13 +1038,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </span>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-[#3A071F]">
-                        {n.actorName}{' '}
-                        {n.type === 'like' ? 'đã thả tim cho' : 'đã bình luận về'}{' '}
-                        <span className="text-[#6F1F3B]">{n.characterName}</span>
+                        {n.characterId === 'general' ? (
+                          <>
+                            Người dùng &lsquo;
+                            <span className="text-[#6F1F3B]">{n.actorName}</span>
+                            &rsquo; đã gửi{' '}
+                            {n.characterName.toLowerCase().includes('ý tưởng')
+                              ? 'ý tưởng'
+                              : n.characterName.toLowerCase().includes('lời nhắn')
+                                ? 'lời nhắn'
+                                : 'góp ý'}{' '}
+                            cho bạn
+                          </>
+                        ) : n.type === 'like' ? (
+                          <>
+                            Người dùng &lsquo;
+                            <span className="text-[#6F1F3B]">{n.actorName}</span>
+                            &rsquo; đã thả tim cho nhân vật{' '}
+                            <span className="text-[#6F1F3B]">{n.characterName}</span>
+                          </>
+                        ) : (
+                          <>
+                            Người dùng &lsquo;
+                            <span className="text-[#6F1F3B]">{n.actorName}</span>
+                            &rsquo; đã gửi lời nhắn cho nhân vật{' '}
+                            <span className="text-[#6F1F3B]">{n.characterName}</span>
+                          </>
+                        )}
                       </p>
-                      <p className="mt-0.5 break-words text-xs text-[#3A071F]/85">
-                        {n.message}
-                      </p>
+                      {n.type !== 'like' && n.message && (
+                        <p className="mt-1 break-words rounded-xl bg-[#FFF0F5]/70 px-2.5 py-1.5 text-xs text-[#3A071F]/90">
+                          {n.message}
+                        </p>
+                      )}
                       <p className="mt-1 text-[11px] text-[#B65A7C] tabular-nums">
                         {new Date(n.createdAt).toLocaleString('vi-VN')} · Gmail:{' '}
                         {n.emailStatus === 'sent'
