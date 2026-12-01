@@ -107,13 +107,16 @@ class SoundEngine {
   private mediaControls: MediaControlsCallbacks | null = null;
   private mediaHandlersRegistered = false;
   private playRequestId = 0;
-  private activeTrackAttempt: { key: string; gestured: boolean } | null = null;
+  private activePlayKey = '';
+  private activePlayGestured = false;
+  private activePlayPromise: Promise<'playing' | 'blocked' | 'error'> | null = null;
   private chunkObjectUrls = new Map<string, string>();
   private chunkPrefetchPromises = new Map<string, Promise<string>>();
   private synthWavUrls = new Map<SynthPreset, string>();
   private timeListeners = new Set<(currentTime: number, duration: number) => void>();
   private isUsingSynthLoop = false;
   private isInternalTransition = false;
+  private isPrimingAudio = false;
   private isPrimed = false;
   private tinySilentWavUrl: string | null = null;
   private lastPositionSyncAt = 0;
@@ -443,22 +446,28 @@ class SoundEngine {
   public primeOnUserGesture() {
     this.ensureContext();
     const audio = this.ensureAudioEl();
-    if (this.isPrimed || this.isPlayingMusic) return;
+    if (this.isPrimed || this.isPlayingMusic || this.isPrimingAudio) return;
     try {
       this.isInternalTransition = true;
+      this.isPrimingAudio = true;
       audio.src = this.getTinySilentWavUrl();
-      audio.loop = false;
-      audio.volume = 0.01;
+      audio.loop = true;
+      audio.volume = 0.001;
       void audio
         .play()
         .then(() => {
           this.isPrimed = true;
         })
-        .catch(() => {})
+        .catch(() => {
+          if (audio.src === this.tinySilentWavUrl) {
+            this.isPrimingAudio = false;
+          }
+        })
         .finally(() => {
           this.isInternalTransition = false;
         });
     } catch {
+      this.isPrimingAudio = false;
       this.isInternalTransition = false;
     }
   }
@@ -572,21 +581,26 @@ class SoundEngine {
       this.audioEl.style.display = 'none';
 
       this.audioEl.addEventListener('timeupdate', () => {
+        if (this.isPrimingAudio || this.audioEl?.src === this.tinySilentWavUrl) return;
         this.notifyTimeUpdate();
         this.updateMediaPositionState(false);
       });
 
       this.audioEl.addEventListener('durationchange', () => {
+        if (this.isPrimingAudio || this.audioEl?.src === this.tinySilentWavUrl) return;
         this.notifyTimeUpdate();
         this.updateMediaPositionState(true);
       });
 
       this.audioEl.addEventListener('seeked', () => {
+        if (this.isPrimingAudio || this.audioEl?.src === this.tinySilentWavUrl) return;
         this.updateMediaPositionState(true);
       });
 
       this.audioEl.addEventListener('pause', () => {
-        if (this.isInternalTransition) return;
+        if (this.isInternalTransition || this.isPrimingAudio || this.audioEl?.src === this.tinySilentWavUrl) {
+          return;
+        }
         if (this.isPlayingMusic && this.audioEl && !this.audioEl.ended) {
           this.isPlayingMusic = false;
           this.syncMediaSession(this.currentTrack, false);
@@ -596,7 +610,9 @@ class SoundEngine {
 
       this.audioEl.addEventListener('play', () => {
         this.isPrimed = true;
-        if (this.isInternalTransition) return;
+        if (this.isInternalTransition || this.isPrimingAudio || this.audioEl?.src === this.tinySilentWavUrl) {
+          return;
+        }
         if (!this.isPlayingMusic && this.currentTrack) {
           this.isPlayingMusic = true;
           this.syncMediaSession(this.currentTrack, true);
@@ -605,7 +621,9 @@ class SoundEngine {
       });
 
       this.audioEl.addEventListener('ended', () => {
-        if (this.isUsingSynthLoop) return;
+        if (this.isUsingSynthLoop || this.isPrimingAudio || this.audioEl?.src === this.tinySilentWavUrl) {
+          return;
+        }
         this.notifyTimeUpdate();
         if (this.onTrackEndedCb) {
           this.onTrackEndedCb();
@@ -633,11 +651,23 @@ class SoundEngine {
 
     const promise = (async () => {
       const parts = track.audioUrl.split(':');
+      const expectedCount = Number(parts[1]) || 0;
       const mimeType = parts.slice(2).join(':') || 'audio/mpeg';
-      const snap = await getDocs(collection(db, 'tracks', track.id, 'chunks'));
-      const sorted = snap.docs
-        .map((d) => d.data() as { index?: number; data?: string; mimeType?: string })
-        .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+
+      let sorted: Array<{ index?: number; data?: string; mimeType?: string }> = [];
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const snap = await getDocs(collection(db, 'tracks', track.id, 'chunks'));
+        sorted = snap.docs
+          .map((d) => d.data() as { index?: number; data?: string; mimeType?: string })
+          .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+
+        if (sorted.length > 0 && (expectedCount === 0 || sorted.length >= expectedCount)) {
+          break;
+        }
+        if (attempt < 3) {
+          await new Promise((resolve) => window.setTimeout(resolve, 700));
+        }
+      }
 
       if (sorted.length === 0) {
         throw new Error('Không tìm thấy dữ liệu âm thanh của bài hát.');
@@ -683,6 +713,7 @@ class SoundEngine {
     if (reqId !== this.playRequestId) return 'error';
     const audio = this.ensureAudioEl();
     this.isInternalTransition = true;
+    this.isPrimingAudio = false;
     try {
       this.isUsingSynthLoop = isSynth;
       audio.loop = loop;
@@ -722,54 +753,58 @@ class SoundEngine {
   ): Promise<'playing' | 'blocked' | 'error'> {
     const attemptKey = `${track.id}|${track.audioUrl}`;
     if (
-      this.activeTrackAttempt &&
-      this.activeTrackAttempt.key === attemptKey &&
-      this.activeTrackAttempt.gestured
+      this.activePlayPromise &&
+      this.activePlayKey === attemptKey &&
+      (this.activePlayGestured || !fromGesture)
     ) {
-      return this.isPlayingMusic ? 'playing' : 'error';
+      return this.activePlayPromise;
     }
 
     this.ensureContext();
     this.stopAudioOnly();
     this.currentTrack = track;
     const reqId = ++this.playRequestId;
-    this.activeTrackAttempt = { key: attemptKey, gestured: fromGesture };
+    this.activePlayKey = attemptKey;
+    this.activePlayGestured = fromGesture;
 
-    try {
-      const rawUrl = (track.audioUrl || '').trim();
-      if (rawUrl.length > 0) {
-        if (rawUrl.startsWith('chunks:')) {
-          const cachedUrl = this.chunkObjectUrls.get(attemptKey);
-          if (cachedUrl) {
-            const result = await this.startAudioSrc(cachedUrl, false, false, track, reqId);
-            if (result !== 'error') return result;
-          } else {
+    const promise = (async (): Promise<'playing' | 'blocked' | 'error'> => {
+      try {
+        const rawUrl = (track.audioUrl || '').trim();
+        if (rawUrl.length > 0) {
+          if (rawUrl.startsWith('chunks:')) {
+            const cachedUrl = this.chunkObjectUrls.get(attemptKey);
+            if (cachedUrl) {
+              return await this.startAudioSrc(cachedUrl, false, false, track, reqId);
+            }
             if (fromGesture && !this.isPrimed) {
               this.primeOnUserGesture();
             }
             try {
               const objectUrl = await this.resolveChunkedTrackUrl(track);
               if (reqId !== this.playRequestId) return 'error';
-              const result = await this.startAudioSrc(objectUrl, false, false, track, reqId);
-              if (result !== 'error') return result;
+              return await this.startAudioSrc(objectUrl, false, false, track, reqId);
             } catch {
-              // Fall through to synthesized WAV fallback
+              return 'error';
             }
           }
-        } else {
+
           const directUrl = normalizeMediaUrl(rawUrl, 'audio');
-          const result = await this.startAudioSrc(directUrl, false, false, track, reqId);
-          if (result !== 'error') return result;
+          return await this.startAudioSrc(directUrl, false, false, track, reqId);
+        }
+
+        const synthUrl = this.getSynthWavUrl(track.synthPreset || 'rose_waltz');
+        return await this.startAudioSrc(synthUrl, true, true, track, reqId);
+      } finally {
+        if (reqId === this.playRequestId) {
+          this.activePlayPromise = null;
+          this.activePlayKey = '';
+          this.activePlayGestured = false;
         }
       }
+    })();
 
-      const synthUrl = this.getSynthWavUrl(track.synthPreset || 'rose_waltz');
-      return await this.startAudioSrc(synthUrl, true, true, track, reqId);
-    } finally {
-      if (reqId === this.playRequestId) {
-        this.activeTrackAttempt = null;
-      }
-    }
+    this.activePlayPromise = promise;
+    return promise;
   }
 
   public async resumeOrPlayTrack(track: MusicTrack): Promise<'playing' | 'blocked' | 'error'> {

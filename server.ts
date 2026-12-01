@@ -125,6 +125,13 @@ async function startServer() {
           contentType = upstream.headers.get('content-type') || '';
         }
 
+        if ((contentType.includes('text/html') || !upstream.ok) && kind === 'audio') {
+          upstream = await fetchDriveUrl(
+            `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`
+          );
+          contentType = upstream.headers.get('content-type') || '';
+        }
+
         if ((contentType.includes('text/html') || !upstream.ok) && kind === 'image') {
           upstream = await fetchDriveUrl(
             `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1200`

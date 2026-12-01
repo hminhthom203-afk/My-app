@@ -949,6 +949,8 @@ export default function App() {
             setHasAutoStarted(true);
           }
         });
+      } else if (!first) {
+        soundEngine.primeOnUserGesture();
       }
     } catch {
       // ignore audio playback failure
