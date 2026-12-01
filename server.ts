@@ -79,7 +79,12 @@ async function startServer() {
     }
   });
 
-  app.get('/api/drive-media', async (req, res) => {
+  app.all('/api/drive-media', async (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+
     const id = String(req.query.id || '').trim();
     const kind = req.query.kind === 'image' ? 'image' : 'audio';
 
@@ -88,55 +93,90 @@ async function startServer() {
       return;
     }
 
-    const forwardHeaders: Record<string, string> = {
-      'User-Agent': 'Mozilla/5.0',
+    const baseHeaders: Record<string, string> = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
     };
+    const rangeHeaders: Record<string, string> = { ...baseHeaders };
     if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
-      forwardHeaders.Range = req.headers.range;
+      rangeHeaders.Range = req.headers.range;
     }
 
-    const fetchDriveUrl = async (targetUrl: string) =>
+    const fetchDriveUrl = async (targetUrl: string, withRange = true) =>
       fetch(targetUrl, {
-        headers: forwardHeaders,
+        headers: withRange ? rangeHeaders : baseHeaders,
         redirect: 'follow',
       });
 
+    const inferAudioMimeFromHeaders = (ct: string, disp: string | null): string => {
+      const lowerCt = ct.toLowerCase();
+      if (lowerCt.startsWith('audio/')) return ct;
+      const lowerDisp = (disp || '').toLowerCase();
+      if (lowerDisp.includes('.m4a') || lowerDisp.includes('.mp4')) return 'audio/mp4';
+      if (lowerDisp.includes('.wav')) return 'audio/wav';
+      if (lowerDisp.includes('.ogg') || lowerDisp.includes('.oga')) return 'audio/ogg';
+      if (lowerDisp.includes('.aac')) return 'audio/aac';
+      if (lowerDisp.includes('.flac')) return 'audio/flac';
+      if (lowerDisp.includes('.webm')) return 'audio/webm';
+      if (lowerCt === 'video/mp4' || lowerCt === 'video/webm') return ct;
+      return 'audio/mpeg';
+    };
+
     try {
-      let upstream = await fetchDriveUrl(
-        `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`
-      );
+      let upstream =
+        kind === 'audio'
+          ? await fetchDriveUrl(
+              `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`,
+              true
+            )
+          : await fetchDriveUrl(
+              `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`,
+              true
+            );
       let contentType = upstream.headers.get('content-type') || '';
 
-      if (contentType.includes('text/html')) {
-        const html = await upstream.text();
-        const confirmMatch = html.match(/name="confirm"\s+value="([^"]+)"/i) ||
-          html.match(/[?&]confirm=([a-zA-Z0-9_-]+)/i);
-        const uuidMatch = html.match(/name="uuid"\s+value="([^"]+)"/i);
+      if (!upstream.ok || contentType.includes('text/html')) {
+        void upstream.body?.cancel().catch(() => {});
+        const ucRes = await fetchDriveUrl(
+          `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`,
+          false
+        );
+        const ucType = ucRes.headers.get('content-type') || '';
 
-        if (confirmMatch) {
-          const confirmUrl = new URL('https://drive.usercontent.google.com/download');
-          confirmUrl.searchParams.set('id', id);
-          confirmUrl.searchParams.set('export', 'download');
-          confirmUrl.searchParams.set('confirm', confirmMatch[1]);
-          if (uuidMatch) {
-            confirmUrl.searchParams.set('uuid', uuidMatch[1]);
+        if (ucRes.ok && !ucType.includes('text/html')) {
+          upstream = ucRes;
+          contentType = ucType;
+        } else {
+          const html = await ucRes.text();
+          const confirmMatch =
+            html.match(/name="confirm"\s+value="([^"]+)"/i) ||
+            html.match(/value="([^"]+)"\s+name="confirm"/i) ||
+            html.match(/[?&]confirm=([a-zA-Z0-9_-]+)/i);
+          const uuidMatch =
+            html.match(/name="uuid"\s+value="([^"]+)"/i) ||
+            html.match(/value="([^"]+)"\s+name="uuid"/i);
+          const atMatch =
+            html.match(/name="at"\s+value="([^"]+)"/i) ||
+            html.match(/value="([^"]+)"\s+name="at"/i);
+
+          if (confirmMatch) {
+            const confirmUrl = new URL('https://drive.usercontent.google.com/download');
+            confirmUrl.searchParams.set('id', id);
+            confirmUrl.searchParams.set('export', 'download');
+            confirmUrl.searchParams.set('confirm', confirmMatch[1]);
+            if (uuidMatch) confirmUrl.searchParams.set('uuid', uuidMatch[1]);
+            if (atMatch) confirmUrl.searchParams.set('at', atMatch[1]);
+            upstream = await fetchDriveUrl(confirmUrl.toString(), true);
+            contentType = upstream.headers.get('content-type') || '';
           }
-          upstream = await fetchDriveUrl(confirmUrl.toString());
-          contentType = upstream.headers.get('content-type') || '';
-        }
 
-        if ((contentType.includes('text/html') || !upstream.ok) && kind === 'audio') {
-          upstream = await fetchDriveUrl(
-            `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`
-          );
-          contentType = upstream.headers.get('content-type') || '';
-        }
-
-        if ((contentType.includes('text/html') || !upstream.ok) && kind === 'image') {
-          upstream = await fetchDriveUrl(
-            `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1200`
-          );
-          contentType = upstream.headers.get('content-type') || '';
+          if ((contentType.includes('text/html') || !upstream.ok) && kind === 'image') {
+            upstream = await fetchDriveUrl(
+              `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1200`,
+              true
+            );
+            contentType = upstream.headers.get('content-type') || '';
+          }
         }
       }
 
@@ -148,8 +188,14 @@ async function startServer() {
         return;
       }
 
+      const contentDisposition = upstream.headers.get('content-disposition');
+      const finalContentType =
+        kind === 'audio'
+          ? inferAudioMimeFromHeaders(contentType, contentDisposition)
+          : contentType;
+
       res.status(upstream.status);
-      if (contentType) res.setHeader('Content-Type', contentType);
+      if (finalContentType) res.setHeader('Content-Type', finalContentType);
       const contentLength = upstream.headers.get('content-length');
       if (contentLength) res.setHeader('Content-Length', contentLength);
       const contentRange = upstream.headers.get('content-range');
@@ -160,11 +206,34 @@ async function startServer() {
       );
       res.setHeader('Cache-Control', 'public, max-age=3600');
 
+      if (req.method === 'HEAD') {
+        void upstream.body.cancel().catch(() => {});
+        res.end();
+        return;
+      }
+
       const { Readable } = await import('stream');
-      Readable.fromWeb(upstream.body as unknown as import('stream/web').ReadableStream).pipe(res);
+      const nodeStream = Readable.fromWeb(
+        upstream.body as unknown as import('stream/web').ReadableStream
+      );
+      nodeStream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else {
+          res.end();
+        }
+      });
+      req.on('close', () => {
+        if (!res.writableEnded) {
+          nodeStream.destroy();
+        }
+      });
+      nodeStream.pipe(res);
     } catch (err) {
       console.error('Drive media proxy error:', err);
-      res.status(502).json({ error: 'Không thể kết nối tới Google Drive.' });
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Không thể kết nối tới Google Drive.' });
+      }
     }
   });
 

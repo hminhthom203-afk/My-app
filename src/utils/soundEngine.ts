@@ -109,7 +109,7 @@ class SoundEngine {
   private playRequestId = 0;
   private activePlayKey = '';
   private activePlayGestured = false;
-  private activePlayPromise: Promise<'playing' | 'blocked' | 'error'> | null = null;
+  private activePlayPromise: Promise<'playing' | 'blocked' | 'error' | 'superseded'> | null = null;
   private chunkObjectUrls = new Map<string, string>();
   private chunkPrefetchPromises = new Map<string, Promise<string>>();
   private synthWavUrls = new Map<SynthPreset, string>();
@@ -314,7 +314,6 @@ class SoundEngine {
         this.mediaControls.onPlay();
       } else if (this.currentTrack) {
         void this.resumeOrPlayTrack(this.currentTrack);
-        this.onPlaybackChangeCb?.(true);
       }
     });
 
@@ -709,16 +708,27 @@ class SoundEngine {
     isSynth: boolean,
     track: MusicTrack,
     reqId: number
-  ): Promise<'playing' | 'blocked' | 'error'> {
-    if (reqId !== this.playRequestId) return 'error';
+  ): Promise<'playing' | 'blocked' | 'error' | 'superseded'> {
+    if (reqId !== this.playRequestId) return 'superseded';
     const audio = this.ensureAudioEl();
     this.isInternalTransition = true;
     this.isPrimingAudio = false;
     try {
       this.isUsingSynthLoop = isSynth;
       audio.loop = loop;
-      if (audio.src !== srcUrl) {
-        audio.src = srcUrl;
+      let resolvedSrc = srcUrl;
+      try {
+        resolvedSrc = new URL(srcUrl, window.location.href).href;
+      } catch {
+        // Keep raw srcUrl (e.g. blob:)
+      }
+      const needsReload =
+        Boolean(audio.error) || audio.networkState === 3 || audio.src !== resolvedSrc;
+      if (needsReload) {
+        audio.src = resolvedSrc;
+        if (audio.error || audio.networkState === 3) {
+          audio.load();
+        }
       }
       audio.volume = this.volume;
     } finally {
@@ -727,22 +737,22 @@ class SoundEngine {
 
     try {
       await audio.play();
-      if (reqId !== this.playRequestId) return 'error';
+      if (reqId !== this.playRequestId) return 'superseded';
       this.isPrimed = true;
       this.isPlayingMusic = true;
       this.syncMediaSession(track, true);
       this.onPlaybackChangeCb?.(true);
       return 'playing';
     } catch (err) {
+      if (reqId !== this.playRequestId) return 'superseded';
       const errName = (err as { name?: string })?.name || '';
       if (errName === 'NotAllowedError') {
         this.isPlayingMusic = false;
         this.onPlaybackChangeCb?.(false);
         return 'blocked';
       }
-      if (errName === 'AbortError') {
-        return 'error';
-      }
+      this.isPlayingMusic = false;
+      this.onPlaybackChangeCb?.(false);
       return 'error';
     }
   }
@@ -750,7 +760,7 @@ class SoundEngine {
   public async playTrack(
     track: MusicTrack,
     fromGesture = false
-  ): Promise<'playing' | 'blocked' | 'error'> {
+  ): Promise<'playing' | 'blocked' | 'error' | 'superseded'> {
     const attemptKey = `${track.id}|${track.audioUrl}`;
     if (
       this.activePlayPromise &&
@@ -767,7 +777,7 @@ class SoundEngine {
     this.activePlayKey = attemptKey;
     this.activePlayGestured = fromGesture;
 
-    const promise = (async (): Promise<'playing' | 'blocked' | 'error'> => {
+    const promise = (async (): Promise<'playing' | 'blocked' | 'error' | 'superseded'> => {
       try {
         const rawUrl = (track.audioUrl || '').trim();
         if (rawUrl.length > 0) {
@@ -781,9 +791,12 @@ class SoundEngine {
             }
             try {
               const objectUrl = await this.resolveChunkedTrackUrl(track);
-              if (reqId !== this.playRequestId) return 'error';
+              if (reqId !== this.playRequestId) return 'superseded';
               return await this.startAudioSrc(objectUrl, false, false, track, reqId);
             } catch {
+              if (reqId !== this.playRequestId) return 'superseded';
+              this.isPlayingMusic = false;
+              this.onPlaybackChangeCb?.(false);
               return 'error';
             }
           }
@@ -807,14 +820,24 @@ class SoundEngine {
     return promise;
   }
 
-  public async resumeOrPlayTrack(track: MusicTrack): Promise<'playing' | 'blocked' | 'error'> {
+  public async resumeOrPlayTrack(
+    track: MusicTrack
+  ): Promise<'playing' | 'blocked' | 'error' | 'superseded'> {
+    const attemptKey = `${track.id}|${track.audioUrl}`;
+    if (this.activePlayPromise && this.activePlayKey === attemptKey && this.activePlayGestured) {
+      return this.activePlayPromise;
+    }
+
     if (
       this.currentTrack &&
       this.currentTrack.id === track.id &&
       (this.currentTrack.audioUrl || '') === (track.audioUrl || '') &&
       this.audioEl &&
+      !this.audioEl.error &&
+      this.audioEl.networkState !== 3 &&
       this.audioEl.src &&
-      this.audioEl.src !== this.tinySilentWavUrl
+      this.audioEl.src !== this.tinySilentWavUrl &&
+      !this.isPrimingAudio
     ) {
       this.ensureContext();
       this.currentTrack = track;
@@ -822,13 +845,14 @@ class SoundEngine {
       this.audioEl.volume = this.volume;
       try {
         await this.audioEl.play();
-        if (reqId !== this.playRequestId) return 'error';
+        if (reqId !== this.playRequestId) return 'superseded';
         this.isPrimed = true;
         this.isPlayingMusic = true;
         this.syncMediaSession(track, true);
         this.onPlaybackChangeCb?.(true);
         return 'playing';
       } catch (err) {
+        if (reqId !== this.playRequestId) return 'superseded';
         const errName = (err as { name?: string })?.name || '';
         if (errName === 'NotAllowedError') {
           this.isPlayingMusic = false;
@@ -837,7 +861,7 @@ class SoundEngine {
         }
       }
     }
-    return this.playTrack(track);
+    return this.playTrack(track, true);
   }
 
   public pauseMusic() {

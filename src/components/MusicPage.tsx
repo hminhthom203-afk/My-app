@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Play, Pause, Volume2, VolumeX, Music2, Disc3, Shuffle, SkipForward } from 'lucide-react';
+import { Play, Pause, Volume2, VolumeX, Music2, Disc3, Shuffle, SkipForward, AlertCircle } from 'lucide-react';
 import { MusicTrack } from '../types';
 import { soundEngine } from '../utils/soundEngine';
 
@@ -17,6 +17,7 @@ interface MusicPageProps {
   isPlaying: boolean;
   isShuffle: boolean;
   sfxEnabled: boolean;
+  musicError?: string | null;
   onSelectTrack: (track: MusicTrack) => void;
   onTogglePlay: () => void;
   onNextTrack: () => void;
@@ -31,6 +32,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
   isPlaying,
   isShuffle,
   sfxEnabled,
+  musicError,
   onSelectTrack,
   onTogglePlay,
   onNextTrack,
@@ -104,6 +106,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
+                data-music-control="true"
                 onClick={onTogglePlay}
                 className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-[#FFF0F5] px-6 py-2 text-sm font-bold text-[#3A071F] transition-transform hover:scale-[1.02]"
               >
@@ -113,6 +116,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
               <button
                 type="button"
+                data-music-control="true"
                 onClick={onNextTrack}
                 disabled={tracks.length === 0}
                 className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border border-[#E2A6BA]/40 bg-[#FFF0F5]/10 px-4 py-2 text-xs font-semibold text-[#FFF0F5] transition-colors hover:bg-[#FFF0F5]/20 disabled:opacity-50"
@@ -123,6 +127,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
               <button
                 type="button"
+                data-music-control="true"
                 onClick={onToggleShuffle}
                 aria-pressed={isShuffle}
                 className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${
@@ -139,6 +144,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
 
               <button
                 type="button"
+                data-music-control="true"
                 onClick={onToggleSfx}
                 className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-[#E2A6BA]/40 bg-[#FFF0F5]/10 px-4 py-2 text-xs font-semibold text-[#FFF0F5] transition-colors hover:bg-[#FFF0F5]/20"
               >
@@ -150,6 +156,13 @@ export const MusicPage: React.FC<MusicPageProps> = ({
             </div>
           </div>
 
+          {musicError && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#FFE4E6]/35 bg-[#3A071F]/70 px-4 py-3 text-xs text-[#FFE4E6]">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#FDA4AF]" />
+              <p className="leading-relaxed">{musicError}</p>
+            </div>
+          )}
+
           {/* Thanh kéo thời gian cho nhạc (Seek Bar) */}
           <div className="w-full rounded-2xl bg-black/15 px-4 py-2.5 backdrop-blur-sm">
             <div className="flex items-center gap-3">
@@ -158,6 +171,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               </span>
               <input
                 type="range"
+                data-music-control="true"
                 min={0}
                 max={duration > 0 ? duration : 100}
                 step={0.5}
@@ -192,6 +206,7 @@ export const MusicPage: React.FC<MusicPageProps> = ({
               <li key={track.id}>
                 <button
                   type="button"
+                  data-music-control="true"
                   onClick={() => onSelectTrack(track)}
                   onPointerEnter={onPlayHoverSound}
                   className={`flex w-full cursor-pointer items-center justify-between gap-4 rounded-2xl border px-5 py-4 text-left transition-all duration-200 ${

@@ -114,6 +114,7 @@ export const IntroPage: React.FC<IntroPageProps> = ({ onEnter }) => {
           {/* Nút Không (bên trái) */}
           <button
             type="button"
+            data-music-control="true"
             onClick={handleClose}
             className="pointer-events-auto relative inline-flex min-h-[42px] min-w-[92px] cursor-pointer touch-manipulation select-none items-center justify-center rounded-full border border-[#FFF0F5]/55 bg-gradient-to-r from-[#3A071F]/90 via-[#52132D]/90 to-[#3A071F]/90 px-5 py-1.5 shadow-[0_4px_16px_rgba(0,0,0,0.6),0_0_12px_rgba(255,140,185,0.3)] transition-transform duration-200 hover:-translate-y-0.5 hover:scale-105 hover:border-[#FFF0F5]/90 hover:shadow-[0_8px_22px_rgba(0,0,0,0.7),0_0_20px_rgba(255,182,217,0.6)] active:scale-95 sm:min-h-[46px] sm:min-w-[110px] sm:px-6"
           >
@@ -131,6 +132,7 @@ export const IntroPage: React.FC<IntroPageProps> = ({ onEnter }) => {
           {/* Nút Có (bên phải) */}
           <button
             type="button"
+            data-music-control="true"
             onClick={handleConfirmEnter}
             className="pointer-events-auto relative inline-flex min-h-[42px] min-w-[92px] cursor-pointer touch-manipulation select-none items-center justify-center rounded-full border border-[#FFF0F5]/65 bg-gradient-to-r from-[#6F1F3B]/90 via-[#8B264A]/90 to-[#6F1F3B]/90 px-5 py-1.5 shadow-[0_4px_16px_rgba(0,0,0,0.6),0_0_14px_rgba(255,140,185,0.4)] transition-transform duration-200 hover:-translate-y-0.5 hover:scale-105 hover:border-[#FFF0F5] hover:shadow-[0_8px_22px_rgba(0,0,0,0.7),0_0_24px_rgba(255,182,217,0.7)] active:scale-95 sm:min-h-[46px] sm:min-w-[110px] sm:px-6"
           >

@@ -107,6 +107,7 @@ export default function App() {
   const [isShuffle, setIsShuffle] = useState(true);
   const [sfxEnabled, setSfxEnabled] = useState(true);
   const [hasAutoStarted, setHasAutoStarted] = useState(false);
+  const [musicError, setMusicError] = useState<string | null>(null);
 
   const cleanedSampleTracksRef = useRef(false);
   const likingIdsRef = useRef<Set<string>>(new Set());
@@ -119,6 +120,8 @@ export default function App() {
   const hasAutoStartedRef = useRef<boolean>(false);
   const userInteractedRef = useRef<boolean>(false);
   const pausedByInAppHideRef = useRef<boolean>(false);
+  const autoAttemptInFlightRef = useRef<boolean>(false);
+  const lastGestureAtRef = useRef<number>(0);
   const navScrollRef = useRef<HTMLElement | null>(null);
   const navDragRef = useRef({
     isDown: false,
@@ -639,6 +642,69 @@ export default function App() {
     return list[idx - 1];
   };
 
+  const formatTrackPlayError = (track: MusicTrack): string => {
+    const url = (track.audioUrl || '').trim();
+    if (url.includes('drive.google.com') || url.includes('/api/drive-media')) {
+      return `Không thể phát bài "${track.title}". Hãy kiểm tra link Google Drive đã bật chia sẻ "Bất kỳ ai có đường liên kết".`;
+    }
+    return `Không thể phát bài "${track.title}". Vui lòng kiểm tra lại tệp hoặc đường dẫn nhạc.`;
+  };
+
+  const attemptPlayTrack = async (
+    startTrack: MusicTrack,
+    options: { fromGesture?: boolean; mode?: 'play' | 'resume'; skipBroken?: boolean } = {}
+  ): Promise<'playing' | 'blocked' | 'error' | 'superseded'> => {
+    const list = tracksRef.current;
+    const visited = new Set<string>();
+    let candidate: MusicTrack | null = startTrack;
+    let isFirst = true;
+
+    while (candidate && !visited.has(candidate.id)) {
+      visited.add(candidate.id);
+      setCurrentTrackId(candidate.id);
+      currentTrackIdRef.current = candidate.id;
+
+      const status =
+        isFirst && options.mode === 'resume'
+          ? await soundEngine.resumeOrPlayTrack(candidate)
+          : await soundEngine.playTrack(candidate, Boolean(options.fromGesture));
+      isFirst = false;
+
+      if (status === 'playing') {
+        setMusicError(null);
+        setIsPlayingMusic(true);
+        hasAutoStartedRef.current = true;
+        setHasAutoStarted(true);
+        return 'playing';
+      }
+      if (status === 'superseded') {
+        return 'superseded';
+      }
+      if (status === 'blocked') {
+        setIsPlayingMusic(false);
+        return 'blocked';
+      }
+
+      setIsPlayingMusic(false);
+      if (!options.skipBroken || list.length <= 1) {
+        setMusicError(formatTrackPlayError(candidate));
+        return 'error';
+      }
+
+      const remaining = list.filter((t) => !visited.has(t.id));
+      if (remaining.length === 0) {
+        setMusicError(formatTrackPlayError(candidate));
+        return 'error';
+      }
+      candidate = pickNextTrack(remaining, candidate.id, isShuffleRef.current) || remaining[0];
+    }
+
+    return 'error';
+  };
+
+  const attemptPlayTrackRef = useRef(attemptPlayTrack);
+  attemptPlayTrackRef.current = attemptPlayTrack;
+
   useEffect(() => {
     soundEngine.setOnTrackEnded(() => {
       const list = tracksRef.current;
@@ -647,12 +713,15 @@ export default function App() {
         setIsPlayingMusic(false);
         return;
       }
-      setCurrentTrackId(next.id);
-      soundEngine.playTrack(next);
-      setIsPlayingMusic(true);
+      void attemptPlayTrackRef.current(next, { fromGesture: false, skipBroken: true });
     });
     soundEngine.setOnPlaybackChange((playing) => {
       setIsPlayingMusic(playing);
+      if (playing) {
+        setMusicError(null);
+        hasAutoStartedRef.current = true;
+        setHasAutoStarted(true);
+      }
     });
     soundEngine.setMediaControls({
       onPlay: () => {
@@ -660,12 +729,11 @@ export default function App() {
         const active =
           list.find((t) => t.id === currentTrackIdRef.current) || list[0];
         if (!active) return;
-        if (!currentTrackIdRef.current) {
-          setCurrentTrackId(active.id);
-        }
-        soundEngine.resumeOrPlayTrack(active);
-        setIsPlayingMusic(true);
-        setHasAutoStarted(true);
+        void attemptPlayTrackRef.current(active, {
+          fromGesture: true,
+          mode: 'resume',
+          skipBroken: false,
+        });
       },
       onPause: () => {
         soundEngine.pauseMusic();
@@ -679,19 +747,13 @@ export default function App() {
         const list = tracksRef.current;
         const next = pickNextTrack(list, currentTrackIdRef.current, isShuffleRef.current);
         if (!next) return;
-        setCurrentTrackId(next.id);
-        soundEngine.playTrack(next);
-        setIsPlayingMusic(true);
-        setHasAutoStarted(true);
+        void attemptPlayTrackRef.current(next, { fromGesture: true, skipBroken: true });
       },
       onPrev: () => {
         const list = tracksRef.current;
         const prev = pickPrevTrack(list, currentTrackIdRef.current, isShuffleRef.current);
         if (!prev) return;
-        setCurrentTrackId(prev.id);
-        soundEngine.playTrack(prev);
-        setIsPlayingMusic(true);
-        setHasAutoStarted(true);
+        void attemptPlayTrackRef.current(prev, { fromGesture: true, skipBroken: true });
       },
     });
     return () => {
@@ -703,7 +765,10 @@ export default function App() {
 
   // Preload tracks immediately, try instant autoplay on entry, and bind zero-delay first gesture start
   useEffect(() => {
-    if (tracks.length === 0) return;
+    if (tracks.length === 0) {
+      setMusicError(null);
+      return;
+    }
 
     const existingTrack = tracks.find((t) => t.id === currentTrackIdRef.current);
     const chosen =
@@ -727,19 +792,31 @@ export default function App() {
     if (hasAutoStartedRef.current) return;
 
     soundEngine.unlock();
-    void soundEngine.playTrack(chosen, userInteractedRef.current).then((status) => {
-      if (status === 'playing') {
-        setIsPlayingMusic(true);
-        setHasAutoStarted(true);
-        hasAutoStartedRef.current = true;
-      }
+    void attemptPlayTrackRef.current(chosen, {
+      fromGesture: userInteractedRef.current,
+      skipBroken: true,
     });
   }, [tracks]);
 
   useEffect(() => {
-    const startOnGesture = () => {
+    const startOnGesture = (e: Event) => {
       userInteractedRef.current = true;
-      if (hasAutoStartedRef.current || isPlayingMusicRef.current || soundEngine.isPlaying()) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('[data-music-control="true"]')) {
+        return;
+      }
+      if (
+        hasAutoStartedRef.current ||
+        isPlayingMusicRef.current ||
+        soundEngine.isPlaying() ||
+        autoAttemptInFlightRef.current
+      ) {
+        return;
+      }
+
+      const now = performance.now();
+      if (now - lastGestureAtRef.current < 250) return;
+      lastGestureAtRef.current = now;
 
       const list = tracksRef.current;
       if (list.length === 0) {
@@ -754,26 +831,20 @@ export default function App() {
           : list[0]);
       if (!target) return;
 
-      setCurrentTrackId(target.id);
-      currentTrackIdRef.current = target.id;
-
-      void soundEngine.playTrack(target, true).then((status) => {
-        if (status === 'playing') {
-          setIsPlayingMusic(true);
-          hasAutoStartedRef.current = true;
-          setHasAutoStarted(true);
-        }
-      });
+      autoAttemptInFlightRef.current = true;
+      void attemptPlayTrackRef
+        .current(target, { fromGesture: true, skipBroken: true })
+        .finally(() => {
+          autoAttemptInFlightRef.current = false;
+        });
     };
 
     const opts: AddEventListenerOptions = { capture: true, passive: true };
     window.addEventListener('touchend', startOnGesture, opts);
-    window.addEventListener('pointerup', startOnGesture, opts);
     window.addEventListener('click', startOnGesture, opts);
     window.addEventListener('keydown', startOnGesture, opts);
     return () => {
       window.removeEventListener('touchend', startOnGesture, opts);
-      window.removeEventListener('pointerup', startOnGesture, opts);
       window.removeEventListener('click', startOnGesture, opts);
       window.removeEventListener('keydown', startOnGesture, opts);
     };
@@ -805,8 +876,10 @@ export default function App() {
           tracksRef.current.find((t) => t.id === currentTrackIdRef.current) ||
           tracksRef.current[0];
         if (active) {
-          void soundEngine.resumeOrPlayTrack(active).then((status) => {
-            if (status === 'playing') setIsPlayingMusic(true);
+          void attemptPlayTrackRef.current(active, {
+            fromGesture: false,
+            mode: 'resume',
+            skipBroken: false,
           });
         }
       }
@@ -940,15 +1013,7 @@ export default function App() {
           ? tracks[Math.floor(Math.random() * tracks.length)]
           : tracks[0]);
       if (first && !isPlayingMusicRef.current && !soundEngine.isPlaying()) {
-        setCurrentTrackId(first.id);
-        currentTrackIdRef.current = first.id;
-        void soundEngine.playTrack(first, true).then((status) => {
-          if (status === 'playing') {
-            setIsPlayingMusic(true);
-            hasAutoStartedRef.current = true;
-            setHasAutoStarted(true);
-          }
-        });
+        void attemptPlayTrack(first, { fromGesture: true, skipBroken: true });
       } else if (!first) {
         soundEngine.primeOnUserGesture();
       }
@@ -1022,33 +1087,35 @@ export default function App() {
   };
 
   const handleTogglePlay = () => {
+    userInteractedRef.current = true;
     soundEngine.playChime();
-    if (isPlayingMusic) {
+    if (isPlayingMusic || soundEngine.isPlaying()) {
       soundEngine.pauseMusic();
       setIsPlayingMusic(false);
     } else if (currentTrack) {
-      soundEngine.resumeOrPlayTrack(currentTrack);
-      setIsPlayingMusic(true);
-      setHasAutoStarted(true);
+      setMusicError(null);
+      void attemptPlayTrack(currentTrack, {
+        fromGesture: true,
+        mode: 'resume',
+        skipBroken: false,
+      });
     }
   };
 
   const handleSelectTrack = (track: MusicTrack) => {
+    userInteractedRef.current = true;
     soundEngine.playChime();
-    setCurrentTrackId(track.id);
-    soundEngine.playTrack(track);
-    setIsPlayingMusic(true);
-    setHasAutoStarted(true);
+    setMusicError(null);
+    void attemptPlayTrack(track, { fromGesture: true, skipBroken: false });
   };
 
   const handleNextTrack = () => {
+    userInteractedRef.current = true;
     const next = pickNextTrack(tracks, currentTrackId, isShuffle);
     if (!next) return;
     soundEngine.playChime();
-    setCurrentTrackId(next.id);
-    soundEngine.playTrack(next);
-    setIsPlayingMusic(true);
-    setHasAutoStarted(true);
+    setMusicError(null);
+    void attemptPlayTrack(next, { fromGesture: true, skipBroken: true });
   };
 
   const handleToggleShuffle = () => {
@@ -2390,6 +2457,7 @@ export default function App() {
             isPlaying={isPlayingMusic}
             isShuffle={isShuffle}
             sfxEnabled={sfxEnabled}
+            musicError={musicError}
             onSelectTrack={handleSelectTrack}
             onTogglePlay={handleTogglePlay}
             onNextTrack={handleNextTrack}

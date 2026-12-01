@@ -18,7 +18,8 @@ export function extractGoogleDriveId(rawUrl: string): string | null {
 
   let url: URL;
   try {
-    url = new URL(trimmed);
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    url = new URL(withProto);
   } catch {
     return null;
   }
