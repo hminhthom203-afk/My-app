@@ -12,7 +12,6 @@ import {
   Info,
   ShoppingBag,
   ChevronDown,
-  Heart,
 } from 'lucide-react';
 import { Character, CharacterComment, UserProfile } from '../types';
 import { AvatarFrame } from './AvatarFrame';
@@ -37,10 +36,10 @@ interface CharacterDetailPageProps {
 export const CharacterDetailPage: React.FC<CharacterDetailPageProps> = ({
   character,
   comments,
-  isLiked,
+  isLiked: _isLiked,
   currentUser,
   onBack,
-  onToggleLike,
+  onToggleLike: _onToggleLike,
   onAddComment,
   onUpdateComment,
   onDeleteComment,
@@ -137,40 +136,18 @@ export const CharacterDetailPage: React.FC<CharacterDetailPageProps> = ({
 
           {/* Right: Name, Hashtags, Slogan, Story, Link */}
           <div className="min-w-0 flex-1 text-center md:text-left">
-            <div className="mb-3 flex flex-wrap items-center justify-center gap-3 md:justify-between">
-              <h1
-                className="font-cute text-3xl font-extrabold tracking-tight text-[#5E0B33] sm:text-4xl"
-                style={{
-                  textWrap: 'balance',
-                  paintOrder: 'stroke fill',
-                  WebkitTextStroke: '3.5px #FFFFFF',
-                  textShadow:
-                    '0 0 12px rgba(255, 255, 255, 0.98), 0 2px 6px rgba(94, 11, 51, 0.2)',
-                }}
-              >
-                {character.name}
-              </h1>
-
-              <button
-                type="button"
-                onClick={() => onToggleLike(character.id)}
-                onPointerEnter={onPlayHoverSound}
-                aria-label={`Thả tim cho ${character.name}`}
-                aria-pressed={isLiked}
-                className={`inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-[1.5px] border-white px-4 py-1.5 text-sm font-bold shadow-[0_0_10px_rgba(255,255,255,0.9),0_3px_10px_-3px_rgba(111,31,59,0.16)] transition-all hover:scale-105 ${
-                  isLiked
-                    ? 'bg-[#FFE4EF] text-[#6F1F3B]'
-                    : 'bg-white/80 text-[#8C1B4A] hover:bg-[#FFE4EF]/90'
-                }`}
-              >
-                <Heart
-                  className={`h-4 w-4 ${
-                    isLiked ? 'fill-[#6F1F3B] text-[#6F1F3B]' : 'text-[#8C1B4A]'
-                  }`}
-                />
-                <span className="tabular-nums">{character.likesCount}</span>
-              </button>
-            </div>
+            <h1
+              className="font-cute mb-3 text-3xl font-extrabold tracking-tight text-[#5E0B33] sm:text-4xl"
+              style={{
+                textWrap: 'balance',
+                paintOrder: 'stroke fill',
+                WebkitTextStroke: '3.5px #FFFFFF',
+                textShadow:
+                  '0 0 12px rgba(255, 255, 255, 0.98), 0 2px 6px rgba(94, 11, 51, 0.2)',
+              }}
+            >
+              {character.name}
+            </h1>
 
             {character.hashtags.length > 0 && (
               <div className="mb-4 flex flex-wrap items-center justify-center gap-2 md:justify-start">
@@ -192,9 +169,9 @@ export const CharacterDetailPage: React.FC<CharacterDetailPageProps> = ({
             </p>
 
             {character.info && character.info.trim() && (
-              <div className="mb-6 rounded-2xl border-[1.5px] border-white bg-[#EDE9FE]/80 p-4 text-left shadow-[0_0_12px_rgba(255,255,255,0.85),0_4px_14px_-4px_rgba(124,58,237,0.12)] sm:p-5">
-                <h2 className="font-cute mb-2.5 flex items-center justify-start gap-2 text-lg font-bold text-[#3A071F]">
-                  <Info className="h-4 w-4 text-[#7C3AED]" />
+              <div className="mb-6 rounded-2xl border-[1.5px] border-white bg-[#FFF2F7]/85 px-4 py-3.5 text-left shadow-[0_0_12px_rgba(255,255,255,0.9),0_3px_12px_-3px_rgba(111,31,59,0.12)] sm:px-5 sm:py-4">
+                <h2 className="font-cute mb-2 flex items-center justify-start gap-2 text-lg font-bold text-[#3A071F]">
+                  <Info className="h-4 w-4 text-[#B65A7C]" />
                   <span>Thông tin</span>
                 </h2>
                 <div className="whitespace-pre-line break-words text-left text-sm leading-relaxed text-[#3A071F]/90 sm:text-base">

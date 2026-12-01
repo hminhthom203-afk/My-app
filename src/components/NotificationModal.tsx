@@ -149,9 +149,9 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                         <p className="text-xs font-semibold text-[#3A071F] leading-snug">
                           {isChat ? (
                             <>
-                              Người dùng &lsquo;
+                              Người dùng &apos;
                               <span className="font-bold text-[#6F1F3B]">{notif.actorName}</span>
-                              &rsquo; đã gửi{' '}
+                              &apos; đã gửi{' '}
                               {notif.characterName.toLowerCase().includes('ý tưởng')
                                 ? 'ý tưởng'
                                 : notif.characterName.toLowerCase().includes('lời nhắn')
@@ -161,16 +161,16 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                             </>
                           ) : isLike ? (
                             <>
-                              Người dùng &lsquo;
+                              Người dùng &apos;
                               <span className="font-bold text-[#6F1F3B]">{notif.actorName}</span>
-                              &rsquo; đã thả tim cho nhân vật{' '}
+                              &apos; đã thả tim cho nhân vật{' '}
                               <span className="font-bold text-[#5E0B33]">{notif.characterName}</span>
                             </>
                           ) : (
                             <>
-                              Người dùng &lsquo;
+                              Người dùng &apos;
                               <span className="font-bold text-[#6F1F3B]">{notif.actorName}</span>
-                              &rsquo; đã gửi lời nhắn cho nhân vật{' '}
+                              &apos; đã gửi lời nhắn cho nhân vật{' '}
                               <span className="font-bold text-[#5E0B33]">{notif.characterName}</span>
                             </>
                           )}

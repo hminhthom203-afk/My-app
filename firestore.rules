@@ -205,6 +205,16 @@ service cloud.firestore {
         )
         ||
         (
+          isAdmin()
+          && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+          && incoming().createdAt == existing().createdAt
+          && incoming().viewsCount == existing().viewsCount
+          && incoming().likesCount is int
+          && incoming().likesCount >= 0
+          && incoming().updatedAt == request.time
+        )
+        ||
+        (
           isVerifiedSignedIn()
           && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
           && incoming().createdAt == existing().createdAt
@@ -212,13 +222,19 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             (
-              incoming().likesCount == existing().likesCount + 1
+              (
+                (existing().likesCount < 0 && incoming().likesCount == 1)
+                || (existing().likesCount >= 0 && incoming().likesCount == existing().likesCount + 1)
+              )
               && !exists(/databases/$(database)/documents/characters/$(charId)/likes/$(request.auth.uid))
               && existsAfter(/databases/$(database)/documents/characters/$(charId)/likes/$(request.auth.uid))
             )
             ||
             (
-              incoming().likesCount == existing().likesCount - 1
+              (
+                (existing().likesCount <= 0 && incoming().likesCount == 0)
+                || (existing().likesCount > 0 && incoming().likesCount == existing().likesCount - 1)
+              )
               && incoming().likesCount >= 0
               && exists(/databases/$(database)/documents/characters/$(charId)/likes/$(request.auth.uid))
               && !existsAfter(/databases/$(database)/documents/characters/$(charId)/likes/$(request.auth.uid))
@@ -239,8 +255,8 @@ service cloud.firestore {
 
       // Subcollection: Likes (max 1 per user UID)
       match /likes/{userId} {
-        allow get: if isSignedIn() && isValidId(charId) && isValidId(userId) && request.auth.uid == userId;
-        allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+        allow get: if isValidId(charId) && isValidId(userId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
+        allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
 
         allow create: if isVerifiedSignedIn()
           && isValidId(charId)
@@ -248,16 +264,36 @@ service cloud.firestore {
           && request.auth.uid == userId
           && isValidLike(incoming())
           && exists(/databases/$(database)/documents/characters/$(charId))
-          && getAfter(/databases/$(database)/documents/characters/$(charId)).data.likesCount
-             == get(/databases/$(database)/documents/characters/$(charId)).data.likesCount + 1;
+          && (
+            (
+              get(/databases/$(database)/documents/characters/$(charId)).data.likesCount < 0
+              && getAfter(/databases/$(database)/documents/characters/$(charId)).data.likesCount == 1
+            )
+            ||
+            (
+              get(/databases/$(database)/documents/characters/$(charId)).data.likesCount >= 0
+              && getAfter(/databases/$(database)/documents/characters/$(charId)).data.likesCount
+                 == get(/databases/$(database)/documents/characters/$(charId)).data.likesCount + 1
+            )
+          );
 
         allow delete: if isVerifiedSignedIn()
           && isValidId(charId)
           && isValidId(userId)
           && request.auth.uid == userId
           && exists(/databases/$(database)/documents/characters/$(charId))
-          && getAfter(/databases/$(database)/documents/characters/$(charId)).data.likesCount
-             == get(/databases/$(database)/documents/characters/$(charId)).data.likesCount - 1;
+          && (
+            (
+              get(/databases/$(database)/documents/characters/$(charId)).data.likesCount <= 0
+              && getAfter(/databases/$(database)/documents/characters/$(charId)).data.likesCount == 0
+            )
+            ||
+            (
+              get(/databases/$(database)/documents/characters/$(charId)).data.likesCount > 0
+              && getAfter(/databases/$(database)/documents/characters/$(charId)).data.likesCount
+                 == get(/databases/$(database)/documents/characters/$(charId)).data.likesCount - 1
+            )
+          );
       }
 
       // Subcollection: Comments

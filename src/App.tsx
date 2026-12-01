@@ -11,6 +11,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -41,13 +42,7 @@ import {
   UserProfile,
 } from './types';
 import { ADMIN_EMAIL, SEED_CHARACTERS } from './data/initialData';
-import {
-  auth,
-  db,
-  handleFirestoreError,
-  isFirestoreQuotaError,
-  OperationType,
-} from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { soundEngine } from './utils/soundEngine';
 import { normalizeMediaUrl } from './utils/mediaHelpers';
 import { getPastelTagClass, SLOGAN_BOX_CLASS } from './utils/pastelTags';
@@ -95,6 +90,7 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<CommunityChatMessage[]>([]);
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
+  const [likingIds, setLikingIds] = useState<Set<string>>(new Set());
   const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
   const [previousListView, setPreviousListView] = useState<'gallery' | 'top' | 'chat' | 'liked'>('gallery');
 
@@ -102,7 +98,6 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [quotaExceeded, setQuotaExceeded] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeHashtag, setActiveHashtag] = useState<string>('all');
@@ -114,6 +109,9 @@ export default function App() {
   const [hasAutoStarted, setHasAutoStarted] = useState(false);
 
   const cleanedSampleTracksRef = useRef(false);
+  const likingIdsRef = useRef<Set<string>>(new Set());
+  const rawLikesCountsRef = useRef<Record<string, number>>({});
+  const repairedCharLikesRef = useRef<Set<string>>(new Set());
   const tracksRef = useRef<MusicTrack[]>([]);
   const currentTrackIdRef = useRef<string>('');
   const isShuffleRef = useRef<boolean>(true);
@@ -155,33 +153,12 @@ export default function App() {
     path: string,
     friendlyMessage: string
   ) => {
-    if (isFirestoreQuotaError(err)) {
-      setQuotaExceeded(true);
-      setActionError(
-        'Firestore đã hết hạn mức lượt đọc miễn phí hôm nay. Hạn mức sẽ tự động đặt lại vào ngày mai.'
-      );
-      console.warn(`Firestore quota exceeded (${operationType} ${path}):`, err);
-      return;
-    }
     setActionError(friendlyMessage);
     try {
       handleFirestoreError(err, operationType, path);
     } catch {
       // Structured FirestoreErrorInfo already logged to console by handleFirestoreError
     }
-  };
-
-  const handleListenerError = (
-    err: unknown,
-    operationType: OperationType,
-    path: string
-  ) => {
-    if (isFirestoreQuotaError(err)) {
-      setQuotaExceeded(true);
-      console.warn(`Firestore quota exceeded (${operationType} ${path}):`, err);
-      return;
-    }
-    handleFirestoreError(err, operationType, path);
   };
 
   const syncFirebaseUser = async (
@@ -311,8 +288,11 @@ export default function App() {
     const unsub = onSnapshot(
       q,
       (snap) => {
+        const nextRawLikes: Record<string, number> = {};
         const items: Character[] = snap.docs.map((d) => {
           const data = d.data();
+          const rawLikes = typeof data.likesCount === 'number' ? data.likesCount : 0;
+          nextRawLikes[d.id] = rawLikes;
           return {
             id: d.id,
             name: String(data.name || ''),
@@ -323,18 +303,19 @@ export default function App() {
             story: String(data.story || ''),
             link: String(data.link || ''),
             linkLabel: String(data.linkLabel || 'Mua Kẹo Ở Đây'),
-            likesCount: typeof data.likesCount === 'number' ? data.likesCount : 0,
-            viewsCount: typeof data.viewsCount === 'number' ? data.viewsCount : 0,
+            likesCount: Math.max(0, rawLikes),
+            viewsCount: Math.max(0, typeof data.viewsCount === 'number' ? data.viewsCount : 0),
             createdAt: tsToIso(data.createdAt),
             updatedAt: tsToIso(data.updatedAt),
           };
         });
+        rawLikesCountsRef.current = nextRawLikes;
         setCharacters(items);
         setLoadingChars(false);
       },
       (err) => {
         setLoadingChars(false);
-        handleListenerError(err, OperationType.LIST, 'characters');
+        handleFirestoreError(err, OperationType.LIST, 'characters');
       }
     );
     return () => unsub();
@@ -369,7 +350,7 @@ export default function App() {
         setTracks(items);
       },
       (err) => {
-        handleListenerError(err, OperationType.LIST, 'tracks');
+        handleFirestoreError(err, OperationType.LIST, 'tracks');
       }
     );
     return () => unsub();
@@ -410,7 +391,7 @@ export default function App() {
         setNotifications(list);
       },
       (err) => {
-        handleListenerError(err, OperationType.LIST, 'notifications');
+        handleFirestoreError(err, OperationType.LIST, 'notifications');
       }
     );
     return () => unsub();
@@ -469,30 +450,28 @@ export default function App() {
   }, [currentUser, tracks]);
 
   const characterIdsKey = useMemo(
-    () =>
-      characters
-        .map((c) => c.id)
-        .sort()
-        .join(','),
+    () => characters.map((c) => c.id).join(','),
     [characters]
   );
 
-  // 6. Check liked characters for current user (keyed on stable characterIdsKey, not views/likes updates)
+  // 6. Check liked characters for current user (only re-run when user UID or character IDs change)
   useEffect(() => {
     const uid = currentUser?.uid;
-    const ids = characterIdsKey ? characterIdsKey.split(',') : [];
-    if (!uid || ids.length === 0) {
+    if (!uid || !characterIdsKey) {
       if (!uid) setLikedIds(new Set());
       return;
     }
+    const ids = characterIdsKey.split(',').filter(Boolean);
     let cancelled = false;
     const loadLikes = async () => {
       const liked = new Set<string>();
       await Promise.all(
-        ids.map(async (id) => {
+        ids.map(async (charId) => {
           try {
-            const snap = await getDoc(doc(db, 'characters', id, 'likes', uid));
-            if (snap.exists()) liked.add(id);
+            const snap = await getDoc(
+              doc(db, 'characters', charId, 'likes', uid)
+            );
+            if (snap.exists()) liked.add(charId);
           } catch {
             // ignore
           }
@@ -505,6 +484,41 @@ export default function App() {
       cancelled = true;
     };
   }, [currentUser?.uid, characterIdsKey]);
+
+  // 6b. Admin auto-repair: sync any corrupted/negative likesCount with actual unique likes subcollection
+  useEffect(() => {
+    if (currentUser?.role !== 'admin' || !characterIdsKey) return;
+    const ids = characterIdsKey.split(',').filter(Boolean);
+    let cancelled = false;
+    const repairLikesCounts = async () => {
+      for (const charId of ids) {
+        if (cancelled || likingIdsRef.current.has(charId)) continue;
+        const rawStored = rawLikesCountsRef.current[charId];
+        const alreadyChecked = repairedCharLikesRef.current.has(charId);
+        if (alreadyChecked && (rawStored === undefined || rawStored >= 0)) {
+          continue;
+        }
+        repairedCharLikesRef.current.add(charId);
+        try {
+          const likesSnap = await getDocs(collection(db, 'characters', charId, 'likes'));
+          const realCount = likesSnap.size;
+          const latestRaw = rawLikesCountsRef.current[charId];
+          if (!cancelled && latestRaw !== undefined && latestRaw !== realCount) {
+            await updateDoc(doc(db, 'characters', charId), {
+              likesCount: realCount,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch {
+          // ignore transient permission/network issues
+        }
+      }
+    };
+    void repairLikesCounts();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.role, characterIdsKey]);
 
   // 7. Listen to comments on Detail view
   useEffect(() => {
@@ -532,38 +546,37 @@ export default function App() {
         setComments(list);
       },
       (err) => {
-        handleListenerError(err, OperationType.LIST, path);
+        handleFirestoreError(err, OperationType.LIST, path);
       }
     );
     return () => unsub();
   }, [view, selectedCharId]);
 
-  // 8. Listen to comment counts for all characters in real-time (only re-subscribe if character IDs change)
+  // 8. Listen to comment counts for all characters in real-time
   useEffect(() => {
-    const ids = characterIdsKey ? characterIdsKey.split(',') : [];
-    if (ids.length === 0) {
+    if (characters.length === 0) {
       setCommentCounts({});
       return;
     }
-    const unsubs = ids.map((id) => {
-      const path = `characters/${id}/comments`;
+    const unsubs = characters.map((c) => {
+      const path = `characters/${c.id}/comments`;
       return onSnapshot(
         collection(db, path),
         (snap) => {
           setCommentCounts((prev) => ({
             ...prev,
-            [id]: snap.size,
+            [c.id]: snap.size,
           }));
         },
         () => {
-          // ignore quota/offline error on badge counter
+          // ignore offline error
         }
       );
     });
     return () => {
       unsubs.forEach((unsub) => unsub());
     };
-  }, [characterIdsKey]);
+  }, [characters]);
 
   // 9. Listen to Community Chats
   useEffect(() => {
@@ -587,7 +600,7 @@ export default function App() {
         setChatMessages(list);
       },
       (err) => {
-        handleListenerError(err, OperationType.LIST, 'community_chats');
+        handleFirestoreError(err, OperationType.LIST, 'community_chats');
       }
     );
     return () => unsub();
@@ -705,8 +718,11 @@ export default function App() {
       currentTrackIdRef.current = chosen.id;
     }
 
-    // Preload only the active track to conserve Firestore daily read quota
+    // Preload the chosen track immediately (and background-preload the next few)
     soundEngine.preloadTrack(chosen);
+    tracks.slice(0, 4).forEach((t) => {
+      if (t.id !== chosen.id) soundEngine.preloadTrack(t);
+    });
 
     if (hasAutoStartedRef.current) return;
 
@@ -868,7 +884,7 @@ export default function App() {
 
   const notifyAdmin = async (
     type: 'like' | 'comment',
-    character: Character,
+    character: { id: string; name: string },
     message: string
   ) => {
     if (!currentUser) return;
@@ -900,6 +916,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type,
+          characterId: character.id,
           characterName: character.name,
           actorName: currentUser.name,
           message,
@@ -1049,41 +1066,60 @@ export default function App() {
       setAuthModalOpen(true);
       return;
     }
+    if (likingIdsRef.current.has(charId)) {
+      return;
+    }
+    likingIdsRef.current.add(charId);
+    setLikingIds(new Set(likingIdsRef.current));
     setActionError(null);
+
     const targetChar = characters.find((c) => c.id === charId);
-    const alreadyLiked = likedIds.has(charId);
     const charRef = doc(db, 'characters', charId);
     const likeRef = doc(db, 'characters', charId, 'likes', currentUser.uid);
 
     soundEngine.playHeartPop();
-    const batch = writeBatch(db);
-    if (alreadyLiked) {
-      batch.delete(likeRef);
-      batch.update(charRef, {
-        likesCount: increment(-1),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      batch.set(likeRef, {
-        userId: currentUser.uid,
-        createdAt: serverTimestamp(),
-      });
-      batch.update(charRef, {
-        likesCount: increment(1),
-        updatedAt: serverTimestamp(),
-      });
-    }
 
     try {
-      await batch.commit();
+      const nowLiked = await runTransaction(db, async (tx) => {
+        const charSnap = await tx.get(charRef);
+        if (!charSnap.exists()) {
+          throw new Error('Character does not exist');
+        }
+        const likeSnap = await tx.get(likeRef);
+        const rawLikes = charSnap.data()?.likesCount;
+        const currentLikes =
+          typeof rawLikes === 'number' && Number.isFinite(rawLikes) ? rawLikes : 0;
+
+        if (likeSnap.exists()) {
+          const nextLikes = currentLikes <= 0 ? 0 : currentLikes - 1;
+          tx.delete(likeRef);
+          tx.update(charRef, {
+            likesCount: nextLikes,
+            updatedAt: serverTimestamp(),
+          });
+          return false;
+        }
+
+        const nextLikes = currentLikes < 0 ? 1 : currentLikes + 1;
+        tx.set(likeRef, {
+          userId: currentUser.uid,
+          createdAt: serverTimestamp(),
+        });
+        tx.update(charRef, {
+          likesCount: nextLikes,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      });
+
       setLikedIds((prev) => {
         const next = new Set(prev);
-        if (alreadyLiked) next.delete(charId);
-        else next.add(charId);
+        if (nowLiked) next.add(charId);
+        else next.delete(charId);
         return next;
       });
 
-      if (alreadyLiked) {
+      if (!nowLiked) {
         try {
           await deleteDoc(
             doc(db, 'notifications', buildLikeNotifId(currentUser.uid, charId))
@@ -1105,6 +1141,9 @@ export default function App() {
         `characters/${charId}/likes/${currentUser.uid}`,
         'Không thể lưu lượt thả tim lên Firebase. Hãy đảm bảo Gmail của bạn đã xác minh.'
       );
+    } finally {
+      likingIdsRef.current.delete(charId);
+      setLikingIds(new Set(likingIdsRef.current));
     }
   };
 
@@ -1220,21 +1259,11 @@ export default function App() {
           ? 'Lời nhắn'
           : 'Góp ý';
 
-      const adminNotifId = `notif_admin_chat_${Date.now().toString(36)}_${Math.random()
-        .toString(36)
-        .slice(2, 6)}`;
-      void setDoc(doc(db, 'notifications', adminNotifId), {
-        type: 'comment',
-        characterId: 'general',
-        characterName: chatCategoryName,
-        actorUid: currentUser.uid,
-        actorName: currentUser.name.slice(0, 80),
-        message: input.content.slice(0, 600),
-        recipientEmail: ADMIN_EMAIL,
-        emailStatus: 'not_configured',
-        read: false,
-        createdAt: serverTimestamp(),
-      }).catch(() => {});
+      void notifyAdmin(
+        'comment',
+        { id: 'general', name: chatCategoryName },
+        input.content
+      );
 
       return true;
     } catch (err) {
@@ -1779,47 +1808,6 @@ export default function App() {
       </header>
 
       <main className="relative z-20 pt-6 sm:pt-7">
-        {quotaExceeded && (
-          <div className="mx-auto mb-4 w-full max-w-4xl px-4 sm:px-6">
-            <div className="flex items-start justify-between gap-3 rounded-2xl border border-[#6F1F3B]/35 bg-white/95 px-4 py-3 text-xs font-semibold text-[#6F1F3B] shadow-sm">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#6F1F3B]" />
-                <div className="space-y-1">
-                  <p>
-                    Cơ sở dữ liệu Firestore đã đạt giới hạn lượt đọc miễn phí trong ngày (Free daily read units). Hạn mức sẽ tự động đặt lại vào ngày mai.
-                  </p>
-                  <p className="text-[11px] font-medium text-[#8C1B4A]">
-                    <a
-                      href="https://console.firebase.google.com/project/buoyant-blend-plxdt/firestore/databases/ai-studio-036a11b7-6dff-4019-a6a3-bc3787d0e4f3/data?openUpgradeDialog=true"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline hover:text-[#3A071F]"
-                    >
-                      Mở trang quản lý Firestore
-                    </a>{' '}
-                    ·{' '}
-                    <a
-                      href="https://firebase.google.com/pricing#cloud-firestore"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline hover:text-[#3A071F]"
-                    >
-                      Xem chi tiết hạn mức Spark (Enterprise)
-                    </a>
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setQuotaExceeded(false)}
-                aria-label="Đóng thông báo hạn mức"
-                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-[#E2A6BA]/30"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
         {actionError && (
           <div className="mx-auto mb-4 w-full max-w-4xl px-4 sm:px-6">
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#6F1F3B]/35 bg-white/95 px-4 py-3 text-xs font-semibold text-[#6F1F3B] shadow-sm">
@@ -1983,9 +1971,10 @@ export default function App() {
                           >
                             <button
                               type="button"
+                              disabled={likingIds.has(char.id)}
                               onClick={() => void handleToggleLike(char.id)}
                               aria-label={`Thả tim cho ${char.name}`}
-                              className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 transition-transform hover:scale-105"
+                              className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 transition-transform hover:scale-105 disabled:cursor-wait disabled:opacity-70"
                             >
                               <Heart
                                 className={`h-4 w-4 drop-shadow-[0_0_4px_rgba(255,255,255,0.95)] ${
@@ -2148,9 +2137,10 @@ export default function App() {
                           >
                             <button
                               type="button"
+                              disabled={likingIds.has(char.id)}
                               onClick={() => void handleToggleLike(char.id)}
                               aria-label={`Thả tim cho ${char.name}`}
-                              className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 transition-transform hover:scale-105"
+                              className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 transition-transform hover:scale-105 disabled:cursor-wait disabled:opacity-70"
                             >
                               <Heart
                                 className={`h-4 w-4 drop-shadow-[0_0_4px_rgba(255,255,255,0.95)] ${
@@ -2311,9 +2301,10 @@ export default function App() {
                           >
                             <button
                               type="button"
+                              disabled={likingIds.has(char.id)}
                               onClick={() => void handleToggleLike(char.id)}
                               aria-label={`Bỏ thả tim cho ${char.name}`}
-                              className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 transition-transform hover:scale-105"
+                              className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 transition-transform hover:scale-105 disabled:cursor-wait disabled:opacity-70"
                             >
                               <Heart
                                 className={`h-4 w-4 drop-shadow-[0_0_4px_rgba(255,255,255,0.95)] ${

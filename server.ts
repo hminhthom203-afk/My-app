@@ -18,12 +18,14 @@ async function startServer() {
   app.post('/api/notify-admin', async (req, res) => {
     const body = req.body as {
       type?: string;
+      characterId?: string;
       characterName?: string;
       actorName?: string;
       message?: string;
     };
 
     const type = body?.type === 'comment' ? 'comment' : 'like';
+    const characterId = String(body?.characterId || '').slice(0, 128).trim();
     const characterName = String(body?.characterName || '').slice(0, 80).trim();
     const actorName = String(body?.actorName || '').slice(0, 80).trim();
     const message = String(body?.message || '').slice(0, 600).trim();
@@ -50,10 +52,18 @@ async function startServer() {
         },
       });
 
+      const chatKind = characterName.toLowerCase().includes('ý tưởng')
+        ? 'ý tưởng'
+        : characterName.toLowerCase().includes('lời nhắn')
+          ? 'lời nhắn'
+          : 'góp ý';
+
       const subject =
-        type === 'like'
-          ? `[Ăn Kẹo Hong] Người dùng '${actorName}' đã thả tim cho nhân vật ${characterName}`
-          : `[Ăn Kẹo Hong] Người dùng '${actorName}' đã gửi lời nhắn cho nhân vật ${characterName}`;
+        characterId === 'general'
+          ? `[Ăn Kẹo Hong] Người dùng '${actorName}' đã gửi ${chatKind} cho bạn`
+          : type === 'like'
+            ? `[Ăn Kẹo Hong] Người dùng '${actorName}' đã thả tim cho nhân vật ${characterName}`
+            : `[Ăn Kẹo Hong] Người dùng '${actorName}' đã gửi lời nhắn cho nhân vật ${characterName}`;
 
       await transporter.sendMail({
         from: `"Ăn Kẹo Hong" <${smtpUser}>`,

@@ -1040,9 +1040,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <p className="text-sm font-semibold text-[#3A071F]">
                         {n.characterId === 'general' ? (
                           <>
-                            Người dùng &lsquo;
+                            Người dùng &apos;
                             <span className="text-[#6F1F3B]">{n.actorName}</span>
-                            &rsquo; đã gửi{' '}
+                            &apos; đã gửi{' '}
                             {n.characterName.toLowerCase().includes('ý tưởng')
                               ? 'ý tưởng'
                               : n.characterName.toLowerCase().includes('lời nhắn')
@@ -1052,16 +1052,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           </>
                         ) : n.type === 'like' ? (
                           <>
-                            Người dùng &lsquo;
+                            Người dùng &apos;
                             <span className="text-[#6F1F3B]">{n.actorName}</span>
-                            &rsquo; đã thả tim cho nhân vật{' '}
+                            &apos; đã thả tim cho nhân vật{' '}
                             <span className="text-[#6F1F3B]">{n.characterName}</span>
                           </>
                         ) : (
                           <>
-                            Người dùng &lsquo;
+                            Người dùng &apos;
                             <span className="text-[#6F1F3B]">{n.actorName}</span>
-                            &rsquo; đã gửi lời nhắn cho nhân vật{' '}
+                            &apos; đã gửi lời nhắn cho nhân vật{' '}
                             <span className="text-[#6F1F3B]">{n.characterName}</span>
                           </>
                         )}
