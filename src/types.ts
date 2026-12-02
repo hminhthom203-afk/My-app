@@ -39,6 +39,8 @@ export interface Character {
   updatedAt: string;
 }
 
+export type RepeatMode = 'all' | 'one' | 'off';
+
 export interface MusicTrack {
   id: string;
   title: string;

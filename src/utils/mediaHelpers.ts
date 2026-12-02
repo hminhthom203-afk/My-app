@@ -44,12 +44,72 @@ export function extractGoogleDriveId(rawUrl: string): string | null {
   return null;
 }
 
+export function normalizeGitHubMediaUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('/api/github-media')) {
+    return trimmed;
+  }
+
+  let url: URL;
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    url = new URL(withProto);
+  } catch {
+    return null;
+  }
+
+  const host = url.hostname.toLowerCase();
+  if (host === 'github.com' || host === 'www.github.com') {
+    const match = url.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/);
+    if (match) {
+      const [, owner, repo, rest] = match;
+      return `https://raw.githubusercontent.com/${owner}/${repo}/${rest}`;
+    }
+    return url.toString();
+  }
+
+  if (
+    host === 'raw.githubusercontent.com' ||
+    host === 'media.githubusercontent.com' ||
+    host === 'gist.githubusercontent.com' ||
+    host === 'objects.githubusercontent.com' ||
+    host === 'release-assets.githubusercontent.com'
+  ) {
+    return url.toString();
+  }
+
+  return null;
+}
+
+export function isGitHubMediaUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/api/github-media')) return true;
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const host = new URL(withProto).hostname.toLowerCase();
+    return (
+      host === 'github.com' ||
+      host === 'www.github.com' ||
+      host.endsWith('.githubusercontent.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeMediaUrl(rawUrl: string, kind: 'image' | 'audio'): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
   const driveId = extractGoogleDriveId(trimmed);
   if (driveId) {
     return `/api/drive-media?id=${encodeURIComponent(driveId)}&kind=${kind}`;
+  }
+  const githubUrl = normalizeGitHubMediaUrl(trimmed);
+  if (githubUrl) {
+    return githubUrl;
   }
   return trimmed;
 }

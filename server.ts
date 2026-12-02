@@ -237,6 +237,133 @@ async function startServer() {
     }
   });
 
+  app.all('/api/github-media', async (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+
+    const rawTarget = String(req.query.url || '').trim();
+    const kind = req.query.kind === 'image' ? 'image' : 'audio';
+
+    let targetUrl: URL;
+    try {
+      targetUrl = new URL(rawTarget);
+    } catch {
+      res.status(400).json({ error: 'Invalid GitHub media URL' });
+      return;
+    }
+
+    const host = targetUrl.hostname.toLowerCase();
+    const isAllowedGitHubHost =
+      host === 'github.com' ||
+      host === 'www.github.com' ||
+      host === 'raw.githubusercontent.com' ||
+      host === 'media.githubusercontent.com' ||
+      host === 'gist.githubusercontent.com' ||
+      host === 'objects.githubusercontent.com' ||
+      host === 'release-assets.githubusercontent.com';
+
+    if (targetUrl.protocol !== 'https:' || !isAllowedGitHubHost) {
+      res.status(400).json({ error: 'Unsupported GitHub media host' });
+      return;
+    }
+
+    let fetchUrlStr = targetUrl.toString();
+    if (host === 'github.com' || host === 'www.github.com') {
+      const match = targetUrl.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/);
+      if (match) {
+        const [, owner, repo, rest] = match;
+        fetchUrlStr = `https://raw.githubusercontent.com/${owner}/${repo}/${rest}`;
+      }
+    }
+
+    const headers: Record<string, string> = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    };
+    if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
+      headers.Range = req.headers.range;
+    }
+
+    const inferGitHubAudioMime = (ct: string, urlStr: string): string => {
+      const lowerCt = ct.toLowerCase();
+      if (lowerCt.startsWith('audio/')) return ct;
+      const lowerUrl = urlStr.toLowerCase().split('?')[0];
+      if (lowerUrl.endsWith('.m4a') || lowerUrl.endsWith('.mp4')) return 'audio/mp4';
+      if (lowerUrl.endsWith('.wav')) return 'audio/wav';
+      if (lowerUrl.endsWith('.ogg') || lowerUrl.endsWith('.oga')) return 'audio/ogg';
+      if (lowerUrl.endsWith('.aac')) return 'audio/aac';
+      if (lowerUrl.endsWith('.flac')) return 'audio/flac';
+      if (lowerUrl.endsWith('.webm')) return 'audio/webm';
+      if (lowerCt === 'video/mp4' || lowerCt === 'video/webm') return ct;
+      return 'audio/mpeg';
+    };
+
+    try {
+      const upstream = await fetch(fetchUrlStr, {
+        headers,
+        redirect: 'follow',
+      });
+      const contentType = upstream.headers.get('content-type') || '';
+
+      if (!upstream.ok || contentType.includes('text/html') || !upstream.body) {
+        void upstream.body?.cancel().catch(() => {});
+        res.status(404).json({
+          error:
+            'Không thể tải tệp từ GitHub. Hãy kiểm tra tệp ở kho công khai (public repo) và đúng đường dẫn.',
+        });
+        return;
+      }
+
+      const finalContentType =
+        kind === 'audio'
+          ? inferGitHubAudioMime(contentType, upstream.url || fetchUrlStr)
+          : contentType;
+
+      res.status(upstream.status);
+      if (finalContentType) res.setHeader('Content-Type', finalContentType);
+      const contentLength = upstream.headers.get('content-length');
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      res.setHeader(
+        'Accept-Ranges',
+        upstream.headers.get('accept-ranges') || 'bytes'
+      );
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+
+      if (req.method === 'HEAD') {
+        void upstream.body.cancel().catch(() => {});
+        res.end();
+        return;
+      }
+
+      const { Readable } = await import('stream');
+      const nodeStream = Readable.fromWeb(
+        upstream.body as unknown as import('stream/web').ReadableStream
+      );
+      nodeStream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else {
+          res.end();
+        }
+      });
+      req.on('close', () => {
+        if (!res.writableEnded) {
+          nodeStream.destroy();
+        }
+      });
+      nodeStream.pipe(res);
+    } catch (err) {
+      console.error('GitHub media proxy error:', err);
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Không thể kết nối tới GitHub.' });
+      }
+    }
+  });
+
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));

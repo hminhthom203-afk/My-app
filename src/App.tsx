@@ -39,6 +39,7 @@ import {
   CharacterComment,
   CommunityChatMessage,
   MusicTrack,
+  RepeatMode,
   UserProfile,
 } from './types';
 import { ADMIN_EMAIL, SEED_CHARACTERS } from './data/initialData';
@@ -105,6 +106,7 @@ export default function App() {
   const [currentTrackId, setCurrentTrackId] = useState<string>('');
   const [isPlayingMusic, setIsPlayingMusic] = useState(false);
   const [isShuffle, setIsShuffle] = useState(true);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>('all');
   const [sfxEnabled, setSfxEnabled] = useState(true);
   const [hasAutoStarted, setHasAutoStarted] = useState(false);
   const [musicError, setMusicError] = useState<string | null>(null);
@@ -116,6 +118,8 @@ export default function App() {
   const tracksRef = useRef<MusicTrack[]>([]);
   const currentTrackIdRef = useRef<string>('');
   const isShuffleRef = useRef<boolean>(true);
+  const repeatModeRef = useRef<RepeatMode>('all');
+  const playedCycleIdsRef = useRef<Set<string>>(new Set());
   const isPlayingMusicRef = useRef<boolean>(false);
   const hasAutoStartedRef = useRef<boolean>(false);
   const userInteractedRef = useRef<boolean>(false);
@@ -141,6 +145,11 @@ export default function App() {
   useEffect(() => {
     isShuffleRef.current = isShuffle;
   }, [isShuffle]);
+
+  useEffect(() => {
+    repeatModeRef.current = repeatMode;
+    soundEngine.setLoopSingle(repeatMode === 'one');
+  }, [repeatMode]);
 
   useEffect(() => {
     isPlayingMusicRef.current = isPlayingMusic;
@@ -647,6 +656,13 @@ export default function App() {
     if (url.includes('drive.google.com') || url.includes('/api/drive-media')) {
       return `Không thể phát bài "${track.title}". Hãy kiểm tra link Google Drive đã bật chia sẻ "Bất kỳ ai có đường liên kết".`;
     }
+    if (
+      url.includes('github.com') ||
+      url.includes('githubusercontent.com') ||
+      url.includes('/api/github-media')
+    ) {
+      return `Không thể phát bài "${track.title}". Hãy kiểm tra link GitHub nằm ở kho công khai (public repo) và đúng tệp nhạc.`;
+    }
     return `Không thể phát bài "${track.title}". Vui lòng kiểm tra lại tệp hoặc đường dẫn nhạc.`;
   };
 
@@ -708,7 +724,56 @@ export default function App() {
   useEffect(() => {
     soundEngine.setOnTrackEnded(() => {
       const list = tracksRef.current;
-      const next = pickNextTrack(list, currentTrackIdRef.current, isShuffleRef.current);
+      if (list.length === 0) {
+        setIsPlayingMusic(false);
+        return;
+      }
+
+      const activeId = currentTrackIdRef.current;
+      const mode = repeatModeRef.current;
+
+      if (mode === 'one') {
+        const current = list.find((t) => t.id === activeId) || list[0];
+        void soundEngine.replayCurrentTrack(current).then((st) => {
+          if (st === 'playing') setIsPlayingMusic(true);
+        });
+        return;
+      }
+
+      if (mode === 'off') {
+        if (activeId) playedCycleIdsRef.current.add(activeId);
+        if (isShuffleRef.current) {
+          const remaining = list.filter((t) => !playedCycleIdsRef.current.has(t.id));
+          if (remaining.length === 0) {
+            playedCycleIdsRef.current.clear();
+            soundEngine.stopMusic();
+            setIsPlayingMusic(false);
+            return;
+          }
+          const next = remaining[Math.floor(Math.random() * remaining.length)];
+          void attemptPlayTrackRef.current(next, { fromGesture: false, skipBroken: true });
+          return;
+        }
+        const idx = list.findIndex((t) => t.id === activeId);
+        if (idx === -1 || idx >= list.length - 1) {
+          playedCycleIdsRef.current.clear();
+          soundEngine.stopMusic();
+          setIsPlayingMusic(false);
+          return;
+        }
+        void attemptPlayTrackRef.current(list[idx + 1], { fromGesture: false, skipBroken: true });
+        return;
+      }
+
+      if (list.length === 1) {
+        void soundEngine.replayCurrentTrack(list[0]).then((st) => {
+          if (st === 'playing') setIsPlayingMusic(true);
+        });
+        return;
+      }
+
+      // mode === 'all': repeats playlist (or repeats randomly forever when isShuffle is enabled)
+      const next = pickNextTrack(list, activeId, isShuffleRef.current);
       if (!next) {
         setIsPlayingMusic(false);
         return;
@@ -1104,6 +1169,7 @@ export default function App() {
 
   const handleSelectTrack = (track: MusicTrack) => {
     userInteractedRef.current = true;
+    playedCycleIdsRef.current.clear();
     soundEngine.playChime();
     setMusicError(null);
     void attemptPlayTrack(track, { fromGesture: true, skipBroken: false });
@@ -1120,7 +1186,20 @@ export default function App() {
 
   const handleToggleShuffle = () => {
     soundEngine.playChime();
+    playedCycleIdsRef.current.clear();
     setIsShuffle((prev) => !prev);
+  };
+
+  const handleCycleRepeatMode = () => {
+    soundEngine.playChime();
+    playedCycleIdsRef.current.clear();
+    setRepeatMode((prev) => {
+      const order: RepeatMode[] = ['all', 'one', 'off'];
+      const next = order[(order.indexOf(prev) + 1) % order.length];
+      repeatModeRef.current = next;
+      soundEngine.setLoopSingle(next === 'one');
+      return next;
+    });
   };
 
   const handleToggleSfx = () => {
@@ -2456,12 +2535,14 @@ export default function App() {
             currentTrackId={currentTrackId}
             isPlaying={isPlayingMusic}
             isShuffle={isShuffle}
+            repeatMode={repeatMode}
             sfxEnabled={sfxEnabled}
             musicError={musicError}
             onSelectTrack={handleSelectTrack}
             onTogglePlay={handleTogglePlay}
             onNextTrack={handleNextTrack}
             onToggleShuffle={handleToggleShuffle}
+            onCycleRepeatMode={handleCycleRepeatMode}
             onToggleSfx={handleToggleSfx}
             onPlayHoverSound={() => soundEngine.playHoverTick()}
           />

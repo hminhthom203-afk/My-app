@@ -1,7 +1,7 @@
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { MusicTrack } from '../types';
-import { base64ToUint8Array, normalizeMediaUrl } from './mediaHelpers';
+import { base64ToUint8Array, isGitHubMediaUrl, normalizeMediaUrl } from './mediaHelpers';
 
 type SynthPreset = NonNullable<MusicTrack['synthPreset']>;
 
@@ -115,11 +115,19 @@ class SoundEngine {
   private synthWavUrls = new Map<SynthPreset, string>();
   private timeListeners = new Set<(currentTime: number, duration: number) => void>();
   private isUsingSynthLoop = false;
+  private loopSingle = false;
   private isInternalTransition = false;
   private isPrimingAudio = false;
   private isPrimed = false;
   private tinySilentWavUrl: string | null = null;
   private lastPositionSyncAt = 0;
+
+  public setLoopSingle(enabled: boolean) {
+    this.loopSingle = enabled;
+    if (this.audioEl && !this.isPrimingAudio && this.audioEl.src !== this.tinySilentWavUrl) {
+      this.audioEl.loop = this.isUsingSynthLoop || enabled;
+    }
+  }
 
   public setOnTrackEnded(cb: (() => void) | null) {
     this.onTrackEndedCb = cb;
@@ -562,7 +570,13 @@ class SoundEngine {
       this.isInternalTransition = true;
       try {
         this.audioEl.pause();
-        this.audioEl.currentTime = 0;
+        if (this.audioEl.readyState > 0) {
+          try {
+            this.audioEl.currentTime = 0;
+          } catch {
+            // Ignore InvalidStateError on uninitialized media
+          }
+        }
       } finally {
         this.isInternalTransition = false;
       }
@@ -715,7 +729,7 @@ class SoundEngine {
     this.isPrimingAudio = false;
     try {
       this.isUsingSynthLoop = isSynth;
-      audio.loop = loop;
+      audio.loop = loop || this.loopSingle;
       let resolvedSrc = srcUrl;
       try {
         resolvedSrc = new URL(srcUrl, window.location.href).href;
@@ -802,7 +816,17 @@ class SoundEngine {
           }
 
           const directUrl = normalizeMediaUrl(rawUrl, 'audio');
-          return await this.startAudioSrc(directUrl, false, false, track, reqId);
+          const firstAttempt = await this.startAudioSrc(directUrl, false, false, track, reqId);
+          if (
+            firstAttempt === 'error' &&
+            reqId === this.playRequestId &&
+            isGitHubMediaUrl(rawUrl) &&
+            !directUrl.startsWith('/api/github-media')
+          ) {
+            const proxyUrl = `/api/github-media?url=${encodeURIComponent(directUrl)}&kind=audio`;
+            return await this.startAudioSrc(proxyUrl, false, false, track, reqId);
+          }
+          return firstAttempt;
         }
 
         const synthUrl = this.getSynthWavUrl(track.synthPreset || 'rose_waltz');
@@ -883,6 +907,46 @@ class SoundEngine {
     this.isPlayingMusic = false;
     this.stopAudioOnly();
     this.syncMediaSession(null, false);
+  }
+
+  public async replayCurrentTrack(
+    track?: MusicTrack
+  ): Promise<'playing' | 'blocked' | 'error' | 'superseded'> {
+    const target = track || this.currentTrack;
+    if (!target) return 'error';
+    if (
+      this.audioEl &&
+      this.currentTrack?.id === target.id &&
+      (this.currentTrack.audioUrl || '') === (target.audioUrl || '') &&
+      !this.audioEl.error &&
+      this.audioEl.networkState !== 3 &&
+      this.audioEl.src &&
+      this.audioEl.src !== this.tinySilentWavUrl &&
+      !this.isPrimingAudio
+    ) {
+      this.ensureContext();
+      const reqId = ++this.playRequestId;
+      this.audioEl.currentTime = 0;
+      this.audioEl.volume = this.volume;
+      try {
+        await this.audioEl.play();
+        if (reqId !== this.playRequestId) return 'superseded';
+        this.isPrimed = true;
+        this.isPlayingMusic = true;
+        this.syncMediaSession(target, true);
+        this.onPlaybackChangeCb?.(true);
+        return 'playing';
+      } catch (err) {
+        if (reqId !== this.playRequestId) return 'superseded';
+        const errName = (err as { name?: string })?.name || '';
+        if (errName === 'NotAllowedError') {
+          this.isPlayingMusic = false;
+          this.onPlaybackChangeCb?.(false);
+          return 'blocked';
+        }
+      }
+    }
+    return this.playTrack(target, false);
   }
 
   public resumeMusic(fallbackTrack?: MusicTrack) {
