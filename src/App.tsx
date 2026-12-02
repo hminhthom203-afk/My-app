@@ -120,6 +120,8 @@ export default function App() {
   const isShuffleRef = useRef<boolean>(true);
   const repeatModeRef = useRef<RepeatMode>('all');
   const playedCycleIdsRef = useRef<Set<string>>(new Set());
+  const queuedNextTrackRef = useRef<MusicTrack | null>(null);
+  const pendingBackgroundResumeTrackRef = useRef<MusicTrack | null>(null);
   const isPlayingMusicRef = useRef<boolean>(false);
   const hasAutoStartedRef = useRef<boolean>(false);
   const userInteractedRef = useRef<boolean>(false);
@@ -666,6 +668,41 @@ export default function App() {
     return `Không thể phát bài "${track.title}". Vui lòng kiểm tra lại tệp hoặc đường dẫn nhạc.`;
   };
 
+  const prepareUpcomingTrack = (activeId: string) => {
+    const list = tracksRef.current;
+    const mode = repeatModeRef.current;
+    if (list.length <= 1 || mode === 'one') {
+      queuedNextTrackRef.current = null;
+      return;
+    }
+
+    if (mode === 'off') {
+      if (isShuffleRef.current) {
+        const remaining = list.filter(
+          (t) => t.id !== activeId && !playedCycleIdsRef.current.has(t.id)
+        );
+        const upcoming =
+          remaining.length > 0
+            ? remaining[Math.floor(Math.random() * remaining.length)]
+            : null;
+        queuedNextTrackRef.current = upcoming;
+        if (upcoming) soundEngine.preloadTrack(upcoming);
+        return;
+      }
+      const idx = list.findIndex((t) => t.id === activeId);
+      const upcoming = idx >= 0 && idx < list.length - 1 ? list[idx + 1] : null;
+      queuedNextTrackRef.current = upcoming;
+      if (upcoming) soundEngine.preloadTrack(upcoming);
+      return;
+    }
+
+    const upcoming = pickNextTrack(list, activeId, isShuffleRef.current);
+    queuedNextTrackRef.current = upcoming;
+    if (upcoming) {
+      soundEngine.preloadTrack(upcoming);
+    }
+  };
+
   const attemptPlayTrack = async (
     startTrack: MusicTrack,
     options: { fromGesture?: boolean; mode?: 'play' | 'resume'; skipBroken?: boolean } = {}
@@ -687,16 +724,21 @@ export default function App() {
       isFirst = false;
 
       if (status === 'playing') {
+        pendingBackgroundResumeTrackRef.current = null;
         setMusicError(null);
         setIsPlayingMusic(true);
         hasAutoStartedRef.current = true;
         setHasAutoStarted(true);
+        prepareUpcomingTrack(candidate.id);
         return 'playing';
       }
       if (status === 'superseded') {
         return 'superseded';
       }
       if (status === 'blocked') {
+        if (typeof document !== 'undefined' && document.hidden) {
+          pendingBackgroundResumeTrackRef.current = candidate;
+        }
         setIsPlayingMusic(false);
         return 'blocked';
       }
@@ -720,6 +762,8 @@ export default function App() {
 
   const attemptPlayTrackRef = useRef(attemptPlayTrack);
   attemptPlayTrackRef.current = attemptPlayTrack;
+  const prepareUpcomingTrackRef = useRef(prepareUpcomingTrack);
+  prepareUpcomingTrackRef.current = prepareUpcomingTrack;
 
   useEffect(() => {
     soundEngine.setOnTrackEnded(() => {
@@ -746,21 +790,29 @@ export default function App() {
           const remaining = list.filter((t) => !playedCycleIdsRef.current.has(t.id));
           if (remaining.length === 0) {
             playedCycleIdsRef.current.clear();
+            queuedNextTrackRef.current = null;
             soundEngine.stopMusic();
             setIsPlayingMusic(false);
             return;
           }
-          const next = remaining[Math.floor(Math.random() * remaining.length)];
+          const preQueued = queuedNextTrackRef.current;
+          const next =
+            preQueued && remaining.some((t) => t.id === preQueued.id)
+              ? preQueued
+              : remaining[Math.floor(Math.random() * remaining.length)];
+          queuedNextTrackRef.current = null;
           void attemptPlayTrackRef.current(next, { fromGesture: false, skipBroken: true });
           return;
         }
         const idx = list.findIndex((t) => t.id === activeId);
         if (idx === -1 || idx >= list.length - 1) {
           playedCycleIdsRef.current.clear();
+          queuedNextTrackRef.current = null;
           soundEngine.stopMusic();
           setIsPlayingMusic(false);
           return;
         }
+        queuedNextTrackRef.current = null;
         void attemptPlayTrackRef.current(list[idx + 1], { fromGesture: false, skipBroken: true });
         return;
       }
@@ -772,8 +824,13 @@ export default function App() {
         return;
       }
 
-      // mode === 'all': repeats playlist (or repeats randomly forever when isShuffle is enabled)
-      const next = pickNextTrack(list, activeId, isShuffleRef.current);
+      // mode === 'all': use pre-warmed queued track when available so background transition runs synchronously
+      const preQueued = queuedNextTrackRef.current;
+      const next =
+        preQueued && preQueued.id !== activeId
+          ? list.find((t) => t.id === preQueued.id) || pickNextTrack(list, activeId, isShuffleRef.current)
+          : pickNextTrack(list, activeId, isShuffleRef.current);
+      queuedNextTrackRef.current = null;
       if (!next) {
         setIsPlayingMusic(false);
         return;
@@ -916,13 +973,30 @@ export default function App() {
   }, []);
 
   // In-app WebViews (Facebook, Messenger, TikTok, Instagram, Zalo) cannot display Android/iOS media notifications.
-  // Pause music cleanly when exiting those in-app WebViews so it doesn't keep playing unseen in the background.
+  // Pause music cleanly when exiting those in-app WebViews; on full browsers (Chrome, Cốc Cốc, Safari), keep playing in background
+  // and resume if the OS throttled a track switch while hidden.
   useEffect(() => {
     if (typeof navigator === 'undefined') return;
     const isInAppBrowser = /FBAN|FBAV|FB_IAB|Messenger|BytedanceWebview|TikTok|musical_ly|Instagram|Zalo/i.test(
       navigator.userAgent || ''
     );
-    if (!isInAppBrowser) return;
+
+    if (!isInAppBrowser) {
+      const handleBrowserVisibility = () => {
+        if (!document.hidden && pendingBackgroundResumeTrackRef.current) {
+          const pending = pendingBackgroundResumeTrackRef.current;
+          pendingBackgroundResumeTrackRef.current = null;
+          void attemptPlayTrackRef.current(pending, {
+            fromGesture: false,
+            skipBroken: true,
+          });
+        }
+      };
+      document.addEventListener('visibilitychange', handleBrowserVisibility);
+      return () => {
+        document.removeEventListener('visibilitychange', handleBrowserVisibility);
+      };
+    }
 
     const handleHide = () => {
       if (isPlayingMusicRef.current || soundEngine.isPlaying()) {
@@ -1187,7 +1261,14 @@ export default function App() {
   const handleToggleShuffle = () => {
     soundEngine.playChime();
     playedCycleIdsRef.current.clear();
-    setIsShuffle((prev) => !prev);
+    setIsShuffle((prev) => {
+      const next = !prev;
+      isShuffleRef.current = next;
+      if (currentTrackIdRef.current) {
+        prepareUpcomingTrackRef.current(currentTrackIdRef.current);
+      }
+      return next;
+    });
   };
 
   const handleCycleRepeatMode = () => {
@@ -1198,6 +1279,9 @@ export default function App() {
       const next = order[(order.indexOf(prev) + 1) % order.length];
       repeatModeRef.current = next;
       soundEngine.setLoopSingle(next === 'one');
+      if (currentTrackIdRef.current) {
+        prepareUpcomingTrackRef.current(currentTrackIdRef.current);
+      }
       return next;
     });
   };

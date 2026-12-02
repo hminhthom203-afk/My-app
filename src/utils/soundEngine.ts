@@ -113,6 +113,9 @@ class SoundEngine {
   private chunkObjectUrls = new Map<string, string>();
   private chunkPrefetchPromises = new Map<string, Promise<string>>();
   private synthWavUrls = new Map<SynthPreset, string>();
+  private githubProxyPreferredUrls = new Set<string>();
+  private warmupEl: HTMLAudioElement | null = null;
+  private warmupUrl = '';
   private timeListeners = new Set<(currentTime: number, duration: number) => void>();
   private isUsingSynthLoop = false;
   private loopSingle = false;
@@ -706,13 +709,68 @@ class SoundEngine {
     }
   }
 
+  private ensureWarmupEl(): HTMLAudioElement | null {
+    if (typeof document === 'undefined') return null;
+    if (!this.warmupEl) {
+      this.warmupEl = document.createElement('audio');
+      this.warmupEl.muted = true;
+      this.warmupEl.preload = 'auto';
+      this.warmupEl.setAttribute('aria-hidden', 'true');
+      this.warmupEl.style.display = 'none';
+      this.warmupEl.addEventListener('error', () => {
+        const failedSrc = this.warmupUrl;
+        if (!failedSrc) return;
+        if (isGitHubMediaUrl(failedSrc) && !failedSrc.includes('/api/github-media')) {
+          this.githubProxyPreferredUrls.add(failedSrc);
+          const proxyUrl = `/api/github-media?url=${encodeURIComponent(failedSrc)}&kind=audio`;
+          if (this.warmupEl && this.warmupUrl === failedSrc) {
+            this.warmupUrl = proxyUrl;
+            this.warmupEl.src = proxyUrl;
+          }
+        }
+      });
+    }
+    if (document.body && !this.warmupEl.isConnected) {
+      document.body.appendChild(this.warmupEl);
+    }
+    return this.warmupEl;
+  }
+
   public preloadTrack(track: MusicTrack) {
     if (!track) return;
     const rawUrl = (track.audioUrl || '').trim();
     if (rawUrl.startsWith('chunks:')) {
       void this.resolveChunkedTrackUrl(track).catch(() => {});
-    } else if (!rawUrl) {
+      return;
+    }
+    if (!rawUrl) {
       this.getSynthWavUrl(track.synthPreset || 'rose_waltz');
+      return;
+    }
+
+    const directUrl = normalizeMediaUrl(rawUrl, 'audio');
+    const targetUrl =
+      isGitHubMediaUrl(rawUrl) &&
+      this.githubProxyPreferredUrls.has(directUrl) &&
+      !directUrl.startsWith('/api/github-media')
+        ? `/api/github-media?url=${encodeURIComponent(directUrl)}&kind=audio`
+        : directUrl;
+
+    let resolvedTarget = targetUrl;
+    try {
+      resolvedTarget = new URL(targetUrl, window.location.href).href;
+    } catch {
+      // keep raw
+    }
+
+    if (this.audioEl?.src === resolvedTarget || this.warmupUrl === targetUrl) {
+      return;
+    }
+
+    const warmup = this.ensureWarmupEl();
+    if (warmup) {
+      this.warmupUrl = targetUrl;
+      warmup.src = resolvedTarget;
     }
   }
 
@@ -743,10 +801,23 @@ class SoundEngine {
         if (audio.error || audio.networkState === 3) {
           audio.load();
         }
+      } else if (audio.ended || audio.currentTime > 0) {
+        if (audio.readyState > 0) {
+          try {
+            audio.currentTime = 0;
+          } catch {
+            // ignore
+          }
+        }
       }
       audio.volume = this.volume;
     } finally {
       this.isInternalTransition = false;
+    }
+
+    // Update MediaSession immediately before play() so Android Chrome / Cốc Cốc keeps background AudioFocus & notification alive across tracks
+    if (this.isPrimed || this.isPlayingMusic) {
+      this.syncMediaSession(track, true);
     }
 
     try {
@@ -762,6 +833,7 @@ class SoundEngine {
       const errName = (err as { name?: string })?.name || '';
       if (errName === 'NotAllowedError') {
         this.isPlayingMusic = false;
+        this.syncMediaSession(track, false);
         this.onPlaybackChangeCb?.(false);
         return 'blocked';
       }
@@ -784,8 +856,9 @@ class SoundEngine {
       return this.activePlayPromise;
     }
 
-    this.ensureContext();
-    this.stopAudioOnly();
+    if (typeof document === 'undefined' || !document.hidden) {
+      this.ensureContext();
+    }
     this.currentTrack = track;
     const reqId = ++this.playRequestId;
     this.activePlayKey = attemptKey;
@@ -816,13 +889,23 @@ class SoundEngine {
           }
 
           const directUrl = normalizeMediaUrl(rawUrl, 'audio');
-          const firstAttempt = await this.startAudioSrc(directUrl, false, false, track, reqId);
+          const useProxyFirst =
+            isGitHubMediaUrl(rawUrl) &&
+            this.githubProxyPreferredUrls.has(directUrl) &&
+            !directUrl.startsWith('/api/github-media');
+          const initialUrl = useProxyFirst
+            ? `/api/github-media?url=${encodeURIComponent(directUrl)}&kind=audio`
+            : directUrl;
+
+          const firstAttempt = await this.startAudioSrc(initialUrl, false, false, track, reqId);
           if (
             firstAttempt === 'error' &&
             reqId === this.playRequestId &&
+            !useProxyFirst &&
             isGitHubMediaUrl(rawUrl) &&
             !directUrl.startsWith('/api/github-media')
           ) {
+            this.githubProxyPreferredUrls.add(directUrl);
             const proxyUrl = `/api/github-media?url=${encodeURIComponent(directUrl)}&kind=audio`;
             return await this.startAudioSrc(proxyUrl, false, false, track, reqId);
           }
