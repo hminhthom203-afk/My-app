@@ -63,7 +63,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         characterId: 'general',
         characterName: 'Góp ý chung',
         tag: selectedTag,
-        content: trimmed.slice(0, 500),
+        content: trimmed,
       });
 
       if (success) {
@@ -195,7 +195,6 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               id="chat-input"
               value={messageText}
               onChange={(e) => setMessageText(e.target.value)}
-              maxLength={500}
               rows={3}
               placeholder={
                 currentUser
@@ -205,8 +204,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               className="w-full rounded-2xl border border-white/90 bg-white/70 p-3.5 text-sm text-[#4A2858] placeholder-[#9CA3AF] shadow-inner backdrop-blur-sm focus:border-[#C4B5FD] focus:bg-white/90 focus:outline-none"
             />
             <div className="mt-1 flex items-center justify-between px-1 text-[11px] text-[#9CA3AF]">
-              <span>Tối đa 500 ký tự</span>
-              <span className="tabular-nums font-semibold">{messageText.length}/500</span>
+              <span>Không giới hạn ký tự</span>
+              <span className="tabular-nums font-semibold">{messageText.length} ký tự</span>
             </div>
           </div>
 
@@ -352,7 +351,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                 </div>
 
                 {/* Message Body */}
-                <p className="break-words px-1 text-sm leading-relaxed text-[#4A2858]/90 sm:text-base">
+                <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] px-1 text-sm leading-relaxed text-[#4A2858]/90 sm:text-base">
                   {msg.content}
                 </p>
               </div>

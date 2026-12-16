@@ -141,7 +141,7 @@ service cloud.firestore {
       && data.characterId is string && data.characterId.size() <= 128
       && data.characterName is string && data.characterName.size() <= 80
       && data.tag is string && data.tag.size() <= 50
-      && data.content is string && data.content.size() >= 1 && data.content.size() <= 500
+      && data.content is string && data.content.size() >= 1
       && data.createdAt is timestamp;
     }
 

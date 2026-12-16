@@ -49,6 +49,7 @@ import { normalizeMediaUrl } from './utils/mediaHelpers';
 import { getPastelTagClass, SLOGAN_BOX_CLASS } from './utils/pastelTags';
 import { IntroPage } from './components/IntroPage';
 import { AvatarFrame } from './components/AvatarFrame';
+import { ScaledCardFrame } from './components/ScaledCardFrame';
 import { Tilt3DCard } from './components/Tilt3DCard';
 import { CharacterDetailPage } from './components/CharacterDetailPage';
 import { ChatPage } from './components/ChatPage';
@@ -102,6 +103,12 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeHashtag, setActiveHashtag] = useState<string>('all');
+  const [galleryLayout, setGalleryLayout] = useState<'vertical' | 'grid'>('vertical');
+  const [topLayout, setTopLayout] = useState<'vertical' | 'grid'>('vertical');
+
+  const handleChangeGalleryLayout = (nextLayout: 'vertical' | 'grid') => {
+    setGalleryLayout(nextLayout);
+  };
 
   const [currentTrackId, setCurrentTrackId] = useState<string>('');
   const [isPlayingMusic, setIsPlayingMusic] = useState(false);
@@ -1478,7 +1485,7 @@ export default function App() {
         characterId: input.characterId.slice(0, 128),
         characterName: input.characterName.slice(0, 80),
         tag: input.tag.slice(0, 50),
-        content: input.content.slice(0, 500),
+        content: input.content,
         createdAt: serverTimestamp(),
       });
       soundEngine.playSuccess();
@@ -2085,7 +2092,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="mb-8 flex flex-col items-stretch justify-between gap-4 rounded-3xl border border-[#B65A7C]/20 bg-[#FFF0F5]/80 p-4 backdrop-blur-sm md:flex-row md:items-center">
+            <div className="mb-4 flex flex-col items-stretch justify-between gap-4 rounded-3xl border border-[#B65A7C]/20 bg-[#FFF0F5]/80 p-4 backdrop-blur-sm md:flex-row md:items-center">
               <div className="relative w-full md:max-w-xs">
                 <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#B65A7C]" />
                 <input
@@ -2132,10 +2139,74 @@ export default function App() {
               </div>
             </div>
 
-            {loadingChars ? (
-              <div className="rounded-3xl border border-[#B65A7C]/20 bg-[#FFF0F5]/80 p-12 text-center text-sm font-semibold text-[#6F1F3B]">
-                Đang tải danh sách nhân vật từ Firebase...
+            <div className="mb-3.5 flex justify-end">
+              <div
+                role="group"
+                aria-label="Chọn kiểu xem nhân vật"
+                className="inline-flex items-center gap-1 rounded-xl border border-white/95 bg-white/65 p-1 shadow-[0_0_10px_rgba(255,255,255,0.85)] backdrop-blur-sm"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playChime();
+                    handleChangeGalleryLayout('vertical');
+                  }}
+                  aria-label="Xem dạng dọc"
+                  aria-pressed={galleryLayout === 'vertical'}
+                  title="Dạng dọc"
+                  className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all ${
+                    galleryLayout === 'vertical'
+                      ? 'bg-[#6F1F3B] text-[#FFF0F5] shadow-sm'
+                      : 'text-[#6F1F3B]/75 hover:bg-white/85 hover:text-[#3A071F]'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  >
+                    <rect x="2.5" y="2.5" width="15" height="15" rx="3" strokeWidth="1.5" />
+                    <line x1="6" y1="6.75" x2="14" y2="6.75" strokeWidth="1.6" strokeLinecap="round" />
+                    <line x1="6" y1="10" x2="14" y2="10" strokeWidth="1.6" strokeLinecap="round" />
+                    <line x1="6" y1="13.25" x2="14" y2="13.25" strokeWidth="1.6" strokeLinecap="round" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playChime();
+                    handleChangeGalleryLayout('grid');
+                  }}
+                  aria-label="Xem dạng lưới"
+                  aria-pressed={galleryLayout === 'grid'}
+                  title="Dạng lưới"
+                  className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all ${
+                    galleryLayout === 'grid'
+                      ? 'bg-[#6F1F3B] text-[#FFF0F5] shadow-sm'
+                      : 'text-[#6F1F3B]/75 hover:bg-white/85 hover:text-[#3A071F]'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  >
+                    <rect x="2.5" y="2.5" width="15" height="15" rx="3" strokeWidth="1.5" />
+                    <rect x="5.5" y="5.5" width="3.5" height="3.5" rx="0.9" fill="currentColor" stroke="none" />
+                    <rect x="11" y="5.5" width="3.5" height="3.5" rx="0.9" fill="currentColor" stroke="none" />
+                    <rect x="5.5" y="11" width="3.5" height="3.5" rx="0.9" fill="currentColor" stroke="none" />
+                    <rect x="11" y="11" width="3.5" height="3.5" rx="0.9" fill="currentColor" stroke="none" />
+                  </svg>
+                </button>
               </div>
+            </div>
+
+            {loadingChars ? (
+              <div className="min-h-[240px]" aria-hidden="true" />
             ) : filteredCharacters.length === 0 ? (
               <div className="rounded-3xl border border-[#B65A7C]/20 bg-[#FFF0F5]/80 p-12 text-center">
                 <p className="font-cute text-lg font-bold text-[#3A071F]">
@@ -2145,7 +2216,13 @@ export default function App() {
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              <div
+                className={
+                  galleryLayout === 'vertical'
+                    ? 'grid grid-cols-1 gap-6'
+                    : 'grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3'
+                }
+              >
                 {filteredCharacters.map((char) => {
                   const isLiked = likedIds.has(char.id);
 
@@ -2153,101 +2230,103 @@ export default function App() {
                     <Tilt3DCard
                       key={char.id}
                       onHoverSound={() => soundEngine.playHoverTick()}
-                      className="group"
+                      className="group min-w-0"
                     >
-                      <article className="mx-auto flex h-full w-full max-w-[305px] flex-col overflow-hidden rounded-2xl border-[1.5px] border-white/95 bg-transparent text-center shadow-[0_0_14px_rgba(255,255,255,0.75)] transition-shadow duration-200 hover:shadow-[0_0_20px_rgba(255,255,255,0.95)]">
-                        <div className="mx-auto mt-4 w-[72%] max-w-[210px]">
-                          <AvatarFrame src={char.avatar} alt={char.name} size="card" />
-                        </div>
-
-                        <div className="flex flex-1 flex-col items-center bg-transparent px-4 pt-3.5 pb-4 text-center">
-                          <h2
-                            className="font-cute mb-2.5 text-2xl font-extrabold tracking-tight text-[#5E0B33]"
-                            style={{
-                              paintOrder: 'stroke fill',
-                              WebkitTextStroke: '3.5px #FFFFFF',
-                              textShadow:
-                                '0 0 10px rgba(255, 255, 255, 0.98), 0 2px 6px rgba(94, 11, 51, 0.25)',
-                            }}
-                          >
-                            {char.name}
-                          </h2>
-
-                          {char.hashtags.length > 0 && (
-                            <div className="mb-3 flex flex-wrap items-center justify-center gap-1.5">
-                              {char.hashtags.map((tag, idx) => (
-                                <span
-                                  key={tag}
-                                  className={`inline-flex items-center rounded-full border-[1.5px] border-white px-2.5 py-0.5 text-[11px] font-bold shadow-[0_0_8px_rgba(255,255,255,0.98),0_0_14px_rgba(255,255,255,0.75),0_2px_6px_rgba(40,60,90,0.12)] ${getPastelTagClass(
-                                    idx
-                                  )}`}
-                                >
-                                  #{tag.replace(/^#/, '')}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-
-                          <p
-                            className={`mb-4 w-full rounded-2xl px-3.5 py-2 text-xs leading-relaxed font-semibold ${SLOGAN_BOX_CLASS}`}
-                          >
-                            <span>“{char.slogan}”</span>
-                          </p>
-
-                          <div
-                            className="mt-auto flex w-full flex-nowrap items-center justify-center gap-3 border-t border-white/75 pt-3.5 text-xs font-bold text-[#4A0A28]"
-                            style={{
-                              textShadow:
-                                '0 0 8px rgba(255, 255, 255, 0.98), 0 0 3px rgba(255, 255, 255, 1)',
-                            }}
-                          >
-                            <button
-                              type="button"
-                              disabled={likingIds.has(char.id)}
-                              onClick={() => void handleToggleLike(char.id)}
-                              aria-label={`Thả tim cho ${char.name}`}
-                              className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 transition-transform hover:scale-105 disabled:cursor-wait disabled:opacity-70"
-                            >
-                              <Heart
-                                className={`h-4 w-4 drop-shadow-[0_0_4px_rgba(255,255,255,0.95)] ${
-                                  isLiked
-                                    ? 'fill-[#6F1F3B] text-[#6F1F3B]'
-                                    : 'text-[#8C1B4A]'
-                                }`}
-                              />
-                              <span className="tabular-nums">{char.likesCount}</span>
-                            </button>
-
-                            <span
-                              className="inline-flex shrink-0 items-center gap-1"
-                              title="Lượt xem"
-                            >
-                              <Eye className="h-4 w-4 text-[#8C1B4A] drop-shadow-[0_0_4px_rgba(255,255,255,0.95)]" />
-                              <span className="tabular-nums">{char.viewsCount}</span>
-                            </span>
-
-                            <button
-                              type="button"
-                              onClick={() => void handleOpenDetail(char.id)}
-                              aria-label={`Xem ${commentCounts[char.id] ?? 0} lời nhắn`}
-                              title="Lời nhắn"
-                              className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 transition-transform hover:scale-105 hover:text-[#3A071F]"
-                            >
-                              <MessageCircle className="h-4 w-4 text-[#8C1B4A] drop-shadow-[0_0_4px_rgba(255,255,255,0.95)]" />
-                              <span className="tabular-nums">{commentCounts[char.id] ?? 0}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => void handleOpenDetail(char.id)}
-                              className="min-h-[34px] shrink-0 cursor-pointer rounded-full border border-white/95 bg-[#6F1F3B] px-3.5 py-1 text-xs font-bold text-[#FFF0F5] shadow-[0_0_10px_rgba(255,255,255,0.85)] transition-colors hover:bg-[#3A071F] whitespace-nowrap"
-                              style={{ textShadow: 'none' }}
-                            >
-                              Chi tiết
-                            </button>
+                      <ScaledCardFrame enabled={galleryLayout === 'grid'}>
+                        <article className="mx-auto flex h-full w-full max-w-[305px] flex-col overflow-hidden rounded-2xl border-[1.5px] border-white/95 bg-transparent text-center shadow-[0_0_14px_rgba(255,255,255,0.75)] transition-shadow duration-200 hover:shadow-[0_0_20px_rgba(255,255,255,0.95)]">
+                          <div className="mx-auto mt-4 w-[72%] max-w-[210px]">
+                            <AvatarFrame src={char.avatar} alt={char.name} size="card" />
                           </div>
-                        </div>
-                      </article>
+
+                          <div className="flex flex-1 flex-col items-center bg-transparent px-4 pt-3.5 pb-4 text-center">
+                            <h2
+                              className="font-cute mb-2.5 text-2xl font-extrabold tracking-tight text-[#5E0B33]"
+                              style={{
+                                paintOrder: 'stroke fill',
+                                WebkitTextStroke: '3.5px #FFFFFF',
+                                textShadow:
+                                  '0 0 10px rgba(255, 255, 255, 0.98), 0 2px 6px rgba(94, 11, 51, 0.25)',
+                              }}
+                            >
+                              {char.name}
+                            </h2>
+
+                            {char.hashtags.length > 0 && (
+                              <div className="mb-3 flex flex-wrap items-center justify-center gap-1.5">
+                                {char.hashtags.map((tag, idx) => (
+                                  <span
+                                    key={tag}
+                                    className={`inline-flex items-center rounded-full border-[1.5px] border-white px-2.5 py-0.5 text-[11px] font-bold shadow-[0_0_8px_rgba(255,255,255,0.98),0_0_14px_rgba(255,255,255,0.75),0_2px_6px_rgba(40,60,90,0.12)] ${getPastelTagClass(
+                                      idx
+                                    )}`}
+                                  >
+                                    #{tag.replace(/^#/, '')}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            <p
+                              className={`mb-4 w-full rounded-2xl px-3.5 py-2 text-xs leading-relaxed font-semibold ${SLOGAN_BOX_CLASS}`}
+                            >
+                              <span>“{char.slogan}”</span>
+                            </p>
+
+                            <div
+                              className="mt-auto flex w-full flex-nowrap items-center justify-center gap-3 border-t border-white/75 pt-3.5 text-xs font-bold text-[#4A0A28]"
+                              style={{
+                                textShadow:
+                                  '0 0 8px rgba(255, 255, 255, 0.98), 0 0 3px rgba(255, 255, 255, 1)',
+                              }}
+                            >
+                              <button
+                                type="button"
+                                disabled={likingIds.has(char.id)}
+                                onClick={() => void handleToggleLike(char.id)}
+                                aria-label={`Thả tim cho ${char.name}`}
+                                className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 transition-transform hover:scale-105 disabled:cursor-wait disabled:opacity-70"
+                              >
+                                <Heart
+                                  className={`h-4 w-4 drop-shadow-[0_0_4px_rgba(255,255,255,0.95)] ${
+                                    isLiked
+                                      ? 'fill-[#6F1F3B] text-[#6F1F3B]'
+                                      : 'text-[#8C1B4A]'
+                                  }`}
+                                />
+                                <span className="tabular-nums">{char.likesCount}</span>
+                              </button>
+
+                              <span
+                                className="inline-flex shrink-0 items-center gap-1"
+                                title="Lượt xem"
+                              >
+                                <Eye className="h-4 w-4 text-[#8C1B4A] drop-shadow-[0_0_4px_rgba(255,255,255,0.95)]" />
+                                <span className="tabular-nums">{char.viewsCount}</span>
+                              </span>
+
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenDetail(char.id)}
+                                aria-label={`Xem ${commentCounts[char.id] ?? 0} lời nhắn`}
+                                title="Lời nhắn"
+                                className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1 transition-transform hover:scale-105 hover:text-[#3A071F]"
+                              >
+                                <MessageCircle className="h-4 w-4 text-[#8C1B4A] drop-shadow-[0_0_4px_rgba(255,255,255,0.95)]" />
+                                <span className="tabular-nums">{commentCounts[char.id] ?? 0}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenDetail(char.id)}
+                                className="min-h-[34px] shrink-0 cursor-pointer rounded-full border border-white/95 bg-[#6F1F3B] px-3.5 py-1 text-xs font-bold text-[#FFF0F5] shadow-[0_0_10px_rgba(255,255,255,0.85)] transition-colors hover:bg-[#3A071F] whitespace-nowrap"
+                                style={{ textShadow: 'none' }}
+                              >
+                                Chi tiết
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      </ScaledCardFrame>
                     </Tilt3DCard>
                   );
                 })}
@@ -2263,7 +2342,7 @@ export default function App() {
             transition={{ duration: 0.16, ease: 'easeOut' }}
             className="mx-auto w-full max-w-6xl px-4 pb-28 sm:px-6"
           >
-            <div className="mb-8 text-center">
+            <div className="mb-4 text-center">
               <h1
                 className="font-artistic text-3xl font-bold tracking-wide text-[#5B1F78] sm:text-5xl"
                 style={{
@@ -2275,16 +2354,86 @@ export default function App() {
               </h1>
             </div>
 
-            {loadingChars ? (
-              <div className="flex justify-center py-20">
-                <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#B65A7C]/30 border-t-[#6F1F3B]" />
+            <div className="mb-3.5 flex justify-end">
+              <div
+                role="group"
+                aria-label="Chọn kiểu xem top yêu thích"
+                className="inline-flex items-center gap-1 rounded-xl border border-white/95 bg-white/65 p-1 shadow-[0_0_10px_rgba(255,255,255,0.85)] backdrop-blur-sm"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playChime();
+                    setTopLayout('vertical');
+                  }}
+                  aria-label="Xem dạng dọc"
+                  aria-pressed={topLayout === 'vertical'}
+                  title="Dạng dọc"
+                  className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all ${
+                    topLayout === 'vertical'
+                      ? 'bg-[#6F1F3B] text-[#FFF0F5] shadow-sm'
+                      : 'text-[#6F1F3B]/75 hover:bg-white/85 hover:text-[#3A071F]'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  >
+                    <rect x="2.5" y="2.5" width="15" height="15" rx="3" strokeWidth="1.5" />
+                    <line x1="6" y1="6.75" x2="14" y2="6.75" strokeWidth="1.6" strokeLinecap="round" />
+                    <line x1="6" y1="10" x2="14" y2="10" strokeWidth="1.6" strokeLinecap="round" />
+                    <line x1="6" y1="13.25" x2="14" y2="13.25" strokeWidth="1.6" strokeLinecap="round" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playChime();
+                    setTopLayout('grid');
+                  }}
+                  aria-label="Xem dạng lưới"
+                  aria-pressed={topLayout === 'grid'}
+                  title="Dạng lưới"
+                  className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-all ${
+                    topLayout === 'grid'
+                      ? 'bg-[#6F1F3B] text-[#FFF0F5] shadow-sm'
+                      : 'text-[#6F1F3B]/75 hover:bg-white/85 hover:text-[#3A071F]'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  >
+                    <rect x="2.5" y="2.5" width="15" height="15" rx="3" strokeWidth="1.5" />
+                    <rect x="5.5" y="5.5" width="3.5" height="3.5" rx="0.9" fill="currentColor" stroke="none" />
+                    <rect x="11" y="5.5" width="3.5" height="3.5" rx="0.9" fill="currentColor" stroke="none" />
+                    <rect x="5.5" y="11" width="3.5" height="3.5" rx="0.9" fill="currentColor" stroke="none" />
+                    <rect x="11" y="11" width="3.5" height="3.5" rx="0.9" fill="currentColor" stroke="none" />
+                  </svg>
+                </button>
               </div>
+            </div>
+
+            {loadingChars ? (
+              <div className="min-h-[240px]" aria-hidden="true" />
             ) : topCharacters.length === 0 ? (
               <div className="rounded-3xl border border-[#B65A7C]/25 bg-[#FFF0F5]/80 p-12 text-center text-[#6F1F3B] shadow-sm">
                 <p className="text-sm font-semibold">Chưa có nhân vật nào trong danh sách.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              <div
+                className={
+                  topLayout === 'vertical'
+                    ? 'grid grid-cols-1 gap-6'
+                    : 'grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3'
+                }
+              >
                 {topCharacters.map((char, index) => {
                   const isLiked = likedIds.has(char.id);
                   const rank = index + 1;
@@ -2293,9 +2442,10 @@ export default function App() {
                     <Tilt3DCard
                       key={char.id}
                       onHoverSound={() => soundEngine.playHoverTick()}
-                      className="group"
+                      className="group min-w-0"
                     >
-                      <article className="relative mx-auto flex h-full w-full max-w-[305px] flex-col overflow-hidden rounded-2xl border-[1.5px] border-white/95 bg-transparent text-center shadow-[0_0_14px_rgba(255,255,255,0.75)] transition-shadow duration-200 hover:shadow-[0_0_20px_rgba(255,255,255,0.95)]">
+                      <ScaledCardFrame enabled={topLayout === 'grid'}>
+                        <article className="relative mx-auto flex h-full w-full max-w-[305px] flex-col overflow-hidden rounded-2xl border-[1.5px] border-white/95 bg-transparent text-center shadow-[0_0_14px_rgba(255,255,255,0.75)] transition-shadow duration-200 hover:shadow-[0_0_20px_rgba(255,255,255,0.95)]">
                         {/* Rank Badge */}
                         <div className="absolute top-3 left-3 z-10">
                           <span
@@ -2414,6 +2564,7 @@ export default function App() {
                           </div>
                         </div>
                       </article>
+                      </ScaledCardFrame>
                     </Tilt3DCard>
                   );
                 })}
@@ -2458,9 +2609,7 @@ export default function App() {
                 </button>
               </div>
             ) : loadingChars ? (
-              <div className="flex justify-center py-20">
-                <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#B65A7C]/30 border-t-[#6F1F3B]" />
-              </div>
+              <div className="min-h-[240px]" aria-hidden="true" />
             ) : likedCharacters.length === 0 ? (
               <div className="mx-auto max-w-md rounded-3xl border border-white/95 bg-[#FFF0F5]/85 p-8 text-center shadow-[0_0_14px_rgba(255,255,255,0.75)] backdrop-blur-sm">
                 <p className="mb-4 text-sm font-semibold text-[#5E1131]">
